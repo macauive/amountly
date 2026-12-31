@@ -1,4 +1,7 @@
 'use client'
+import { useCreateIntent } from '@/components/useCreateIntent'
+import { draftTotals, lineAmount } from '@/lib/draft-totals'
+import { dateInputValue } from '@/lib/date-format'
 
 import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
@@ -116,8 +119,14 @@ import { captureInvoiceLineFromText } from '@/lib/invoice-ai'
 
 // ─── Helpers ──────────────────────────────────────────────────
 
-function formatCurrency(n: number) {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n)
+function currencyTotals(rows: (Bill | VendorBill)[]) {
+  const totals = new Map<string,number>()
+  for (const row of rows) totals.set(row.currency,(totals.get(row.currency)??0)+Math.round(('total' in row ? row.total : row.amount)*100))
+  return [...totals].map(([currency,n])=>formatCurrency(n/100,currency)).join(' · ') || '—'
+}
+
+function formatCurrency(n:number, currency='USD') {
+  return new Intl.NumberFormat('en-US',{style:'currency',currency,currencyDisplay:'code'}).format(n)
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
@@ -154,6 +163,7 @@ type BillReminderItem = {
   title: string
   detail: string
   amount: number
+  currency?: string
   badge: string
   tone: 'action' | 'watch' | 'ready'
 }
@@ -211,6 +221,7 @@ function PersonalBillsView() {
     setFormData({ name: '', payee: '', amount: '', category: BillCategory.other, due_date: format(addDays(new Date(), 30), 'yyyy-MM-dd'), recurrence: BillRecurrence.monthly, auto_pay: false, notes: '' })
     setDialogOpen(true)
   }
+  useCreateIntent(!loading && !error && !dialogOpen, openCreate)
 
   const openEdit = (bill: Bill) => {
     if (!createAttempt.reset()) { setDialogOpen(true); return }
@@ -249,6 +260,7 @@ function PersonalBillsView() {
 
   const unpaid = bills.filter(b => b.status !== BillStatus.paid && b.status !== BillStatus.cancelled)
   const paid = bills.filter(b => b.status === BillStatus.paid)
+  const paidThisMonth = paid.filter(b => dateInputValue(b.paid_at).slice(0,7) === format(new Date(),'yyyy-MM'))
   const overdue = unpaid.filter(b => effectiveBillStatus(b) === BillStatus.overdue)
   const dueSoon = unpaid.filter((b) => {
     const days = differenceInCalendarDays(parseISO(b.due_date), new Date())
@@ -260,7 +272,7 @@ function PersonalBillsView() {
       id: `overdue-${bill.id}`,
       title: `${bill.name} is overdue`,
       detail: `${bill.payee} was due ${getDaysLabel(bill.due_date)}.`,
-      amount: bill.amount,
+      amount: bill.amount, currency:bill.currency,
       badge: 'Overdue',
       tone: 'action' as const,
     })),
@@ -268,7 +280,7 @@ function PersonalBillsView() {
       id: `soon-${bill.id}`,
       title: `${bill.name} is coming up`,
       detail: `${bill.payee} is ${getDaysLabel(bill.due_date)}.`,
-      amount: bill.amount,
+      amount: bill.amount, currency:bill.currency,
       badge: bill.auto_pay ? 'Auto-pay' : 'Due soon',
       tone: 'watch' as const,
     })),
@@ -298,9 +310,9 @@ function PersonalBillsView() {
         <Button onClick={openCreate} className="gap-2"><Plus className="w-4 h-4" />Add Bill</Button>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Total Due</CardTitle></CardHeader><CardContent><div className="text-2xl font-bold">{formatCurrency(unpaid.reduce((s, b) => s + b.amount, 0))}</div><p className="text-xs text-muted-foreground">{unpaid.length} unpaid</p></CardContent></Card>
-        <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Paid This Month</CardTitle></CardHeader><CardContent><div className="text-2xl font-bold">{formatCurrency(paid.reduce((s, b) => s + b.amount, 0))}</div></CardContent></Card>
+      <div className="record-summary grid grid-cols-2 md:grid-cols-4 gap-4">
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Total Due</CardTitle></CardHeader><CardContent><div className="text-2xl font-bold">{currencyTotals(unpaid)}</div><p className="text-xs text-muted-foreground">{unpaid.length} unpaid</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Paid This Month</CardTitle></CardHeader><CardContent><div className="text-2xl font-bold">{currencyTotals(paidThisMonth)}</div></CardContent></Card>
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-destructive">Overdue</CardTitle></CardHeader><CardContent><div className="text-2xl font-bold text-destructive">{overdue.length}</div></CardContent></Card>
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Recurring</CardTitle></CardHeader><CardContent><div className="text-2xl font-bold">{recurring.length}</div></CardContent></Card>
       </div>
@@ -336,7 +348,7 @@ function PersonalBillsView() {
                   <Badge variant={item.tone === 'action' ? 'destructive' : item.tone === 'ready' ? 'default' : 'secondary'}>
                     {item.badge}
                   </Badge>
-                  {item.amount > 0 && <span className="text-sm font-semibold">{formatCurrency(item.amount)}</span>}
+                  {item.amount > 0 && <span className="text-sm font-semibold">{formatCurrency(item.amount,item.currency)}</span>}
                 </div>
                 <p className="text-sm font-medium">{item.title}</p>
                 <p className="mt-1 text-sm text-muted-foreground">{item.detail}</p>
@@ -358,15 +370,15 @@ function PersonalBillsView() {
             <Card><CardContent className="text-center py-12"><CreditCard className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" /><p className="text-muted-foreground">No bills found</p>{activeTab === 'upcoming' && <Button onClick={openCreate} className="mt-4 gap-2"><Plus className="w-4 h-4" />Add Bill</Button>}</CardContent></Card>
           ) : (
             <Card><CardContent className="pt-6">
-              <Table>
+              <Table className="mobile-records">
                 <TableHeader><TableRow><TableHead>Bill</TableHead><TableHead>Payee</TableHead><TableHead>Category</TableHead><TableHead>Due Date</TableHead><TableHead className="text-right">Amount</TableHead><TableHead>Status</TableHead><TableHead>Recurrence</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
                 <TableBody>
                   {filtered.map(bill => (
                     <TableRow key={bill.id}>
-                      <TableCell className="font-medium">{bill.name}</TableCell>
-                      <TableCell>{bill.payee}</TableCell>
-                      <TableCell><Badge variant="outline">{billCategoryLabels[bill.category]}</Badge></TableCell>
-                      <TableCell>
+                      <TableCell data-label="Bill" className="font-medium">{bill.name}</TableCell>
+                      <TableCell data-label="Payee">{bill.payee}</TableCell>
+                      <TableCell data-label="Category"><Badge variant="outline">{billCategoryLabels[bill.category]}</Badge></TableCell>
+                      <TableCell data-label="Due Date">
                         <div className="flex flex-col">
                           <span>{displayDate(bill.due_date)}</span>
                           {bill.status !== BillStatus.paid && bill.status !== BillStatus.cancelled && (
@@ -374,10 +386,10 @@ function PersonalBillsView() {
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="text-right font-medium">{formatCurrency(bill.amount)}</TableCell>
-                      <TableCell><Badge variant={getBillStatusVariant(effectiveBillStatus(bill))}>{billStatusLabels[effectiveBillStatus(bill)]}</Badge></TableCell>
-                      <TableCell><span className="text-sm text-muted-foreground">{billRecurrenceLabels[bill.recurrence]}</span></TableCell>
-                      <TableCell className="text-right">
+                      <TableCell data-label="Amount" className="text-right font-medium">{formatCurrency(bill.amount,bill.currency)}</TableCell>
+                      <TableCell data-label="Status"><Badge variant={getBillStatusVariant(effectiveBillStatus(bill))}>{billStatusLabels[effectiveBillStatus(bill)]}</Badge></TableCell>
+                      <TableCell data-label="Recurrence"><span className="text-sm text-muted-foreground">{billRecurrenceLabels[bill.recurrence]}</span></TableCell>
+                      <TableCell data-label="Actions" className="text-right">
                         {bill.status !== BillStatus.paid && bill.status !== BillStatus.cancelled && (
                           <Button variant="ghost" size="icon" title="Mark Paid" onClick={() => handleMarkPaid(bill)}><CheckCircle className="w-4 h-4 text-green-600" /></Button>
                         )}
@@ -490,6 +502,7 @@ function AccountsPayableView() {
   const [paidOn,setPaidOn]=useState(format(new Date(),'yyyy-MM-dd'))
   const [historyId,setHistoryId]=useState<string|null>(null)
   const [billForm, setBillForm] = useState({ vendor_id: '', bill_number: '', issue_date: format(new Date(), 'yyyy-MM-dd'), due_date: format(addDays(new Date(), 30), 'yyyy-MM-dd'), tax_rate: '0', notes: '' })
+  const billCaptureVersion=useRef(0)
   const [billLines, setBillLines] = useState<LineItemRow[]>([{ description: '', quantity: 1, rate: 0, amount: 0 }])
   const [billLineCaptureText, setBillLineCaptureText] = useState('')
   const [billLineCaptureSummary, setBillLineCaptureSummary] = useState<string | null>(null)
@@ -553,13 +566,11 @@ function AccountsPayableView() {
   const updateBillLine = (i: number, field: keyof LineItemRow, val: string | number) => {
     const lines = [...billLines]
     lines[i] = { ...lines[i], [field]: val }
-    if (field === 'quantity' || field === 'rate') lines[i].amount = lines[i].quantity * lines[i].rate
+    if (field === 'quantity' || field === 'rate') lines[i].amount = lineAmount(lines[i].quantity, lines[i].rate)
     setBillLines(lines)
   }
 
-  const billSubtotal = billLines.reduce((s, l) => s + l.amount, 0)
-  const billTaxAmt = billSubtotal * (parseFloat(billForm.tax_rate) / 100 || 0)
-  const billTotal = billSubtotal + billTaxAmt
+  const { subtotal: billSubtotal, taxAmount: billTaxAmt, total: billTotal, error: billError } = draftTotals(billLines, Number(billForm.tax_rate))
 
   // ── Bill handlers ──
 
@@ -568,12 +579,15 @@ function AccountsPayableView() {
     const num = await generateBillNumber()
     setBillForm({ vendor_id: '', bill_number: num, issue_date: format(new Date(), 'yyyy-MM-dd'), due_date: format(addDays(new Date(), 30), 'yyyy-MM-dd'), tax_rate: '0', notes: '' })
     setBillLines([{ description: '', quantity: 1, rate: 0, amount: 0 }])
+    billCaptureVersion.current++
     setBillLineCaptureText('')
     setBillLineCaptureSummary(null)
     setBillDialog(true)
   }
+  useCreateIntent(!loading && !error && canManageBills && !billDialog, openCreateBill)
 
   const handleBillLineCapture = async (text = billLineCaptureTextareaRef.current?.value ?? billLineCaptureText) => {
+    const request=++billCaptureVersion.current
     try {
       setBillLineCaptureSummary('Asking Amountly AI...')
       const captured = await captureInvoiceLineFromText(text)
@@ -581,18 +595,15 @@ function AccountsPayableView() {
         description: captured.description,
         quantity: captured.quantity,
         rate: captured.rate,
-        amount: captured.amount,
+        amount: lineAmount(captured.quantity, captured.rate),
       }
-      const hasOnlyEmptyLine =
-        billLines.length === 1 &&
-        !billLines[0].description &&
-        billLines[0].quantity === 1 &&
-        billLines[0].rate === 0
-
-      setBillLines(hasOnlyEmptyLine ? [nextLine] : [...billLines, nextLine])
+      if (request!==billCaptureVersion.current) return
+      setBillLines(current => current.length===1 && !current[0].description &&
+        current[0].quantity===1 && current[0].rate===0 ? [nextLine] : [...current,nextLine])
       setBillLineCaptureSummary(captured.reason)
     } catch (error) {
-      const message = getErrorMessage(error, 'AI line capture failed')
+      if (request!==billCaptureVersion.current) return
+      const message = 'AI line capture failed'
       setBillLineCaptureSummary(message)
       toast.error(message)
     }
@@ -602,7 +613,9 @@ function AccountsPayableView() {
     e.preventDefault(); if (savingBill) return; setSavingBill(true)
     try {
       const input = { user_id: user!.id, organization_id: user?.organization_id, vendor_id: billForm.vendor_id, bill_number: billForm.bill_number, issue_date: billForm.issue_date, due_date: billForm.due_date, subtotal: billSubtotal, tax_rate: parseFloat(billForm.tax_rate) || 0, tax_amount: billTaxAmt, total: billTotal, currency: 'USD', status: BillStatus.upcoming, notes: billForm.notes || undefined }
-      const lines = billLines.filter(l => l.description).map((l, i) => ({ ...l, order: i }))
+      if (billError) { toast.error(billError); return }
+      billCaptureVersion.current++
+      const lines = billLines.map((l, i) => ({ ...l, amount:lineAmount(l.quantity,l.rate), order: i }))
       await vendorBillAttempt.run({ input, lines }, (original, id) => createVendorBill(original.input, original.lines, id))
       toast.success('Bill created'); setBillDialog(false); loadData()
     } catch (error) {
@@ -616,13 +629,11 @@ function AccountsPayableView() {
   const updatePOLine = (i: number, field: keyof LineItemRow, val: string | number) => {
     const lines = [...poLines]
     lines[i] = { ...lines[i], [field]: val }
-    if (field === 'quantity' || field === 'rate') lines[i].amount = lines[i].quantity * lines[i].rate
+    if (field === 'quantity' || field === 'rate') lines[i].amount = lineAmount(lines[i].quantity, lines[i].rate)
     setPOLines(lines)
   }
 
-  const poSubtotal = poLines.reduce((s, l) => s + l.amount, 0)
-  const poTaxAmt = poSubtotal * (parseFloat(poForm.tax_rate) / 100 || 0)
-  const poTotal = poSubtotal + poTaxAmt
+  const { subtotal: poSubtotal, taxAmount: poTaxAmt, total: poTotal, error: poError } = draftTotals(poLines, Number(poForm.tax_rate))
 
   // ── PO handlers ──
 
@@ -638,7 +649,8 @@ function AccountsPayableView() {
     e.preventDefault(); if (savingPO) return; setSavingPO(true)
     try {
       const input = { user_id: user?.id, organization_id: user?.organization_id, vendor_id: poForm.vendor_id, po_number: poForm.po_number, date: poForm.date, expected_date: poForm.expected_date || undefined, subtotal: poSubtotal, tax_rate: parseFloat(poForm.tax_rate) || 0, tax_amount: poTaxAmt, total: poTotal, currency: 'USD', status: PurchaseOrderStatus.draft, notes: poForm.notes || undefined }
-      const lines = poLines.filter(l => l.description).map((l, i) => ({ ...l, order: i }))
+      if (poError) { toast.error(poError); return }
+      const lines = poLines.map((l, i) => ({ ...l, amount:lineAmount(l.quantity,l.rate), order: i }))
       await poAttempt.run({ input, lines }, (original, id) => createPurchaseOrder(original.input, original.lines, id))
       toast.success('PO created'); setPODialog(false); loadData()
     } catch (error) {
@@ -670,13 +682,12 @@ function AccountsPayableView() {
     const days = differenceInCalendarDays(parseISO(bill.due_date), new Date())
     return days >= 0 && days <= 7
   })
-  const totalOutstanding = unpaidBills.reduce((s, b) => s + b.total, 0)
   const vendorBillReminderItems: BillReminderItem[] = [
     ...overdueBills.slice(0, 2).map((bill) => ({
       id: `overdue-${bill.id}`,
       title: `${bill.bill_number} is overdue`,
       detail: `${bill.vendor?.name || 'Vendor bill'} was due ${displayDate(bill.due_date)}.`,
-      amount: bill.total,
+      amount: bill.total, currency:bill.currency,
       badge: 'Overdue',
       tone: 'action' as const,
     })),
@@ -684,7 +695,7 @@ function AccountsPayableView() {
       id: `soon-${bill.id}`,
       title: `${bill.bill_number} is due soon`,
       detail: `${bill.vendor?.name || 'Vendor bill'} is due in ${differenceInCalendarDays(parseISO(bill.due_date), new Date())} day${differenceInCalendarDays(parseISO(bill.due_date), new Date()) === 1 ? '' : 's'}.`,
-      amount: bill.total,
+      amount: bill.total, currency:bill.currency,
       badge: 'Due soon',
       tone: 'watch' as const,
     })),
@@ -713,9 +724,9 @@ function AccountsPayableView() {
       </div>
 
       {/* Summary */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="record-summary grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Vendors</CardTitle></CardHeader><CardContent><div className="text-2xl font-bold">{vendors.length}</div><p className="text-xs text-muted-foreground">{vendors.filter(v => v.status === VendorStatus.active).length} active</p></CardContent></Card>
-        <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Outstanding</CardTitle></CardHeader><CardContent><div className="text-2xl font-bold">{formatCurrency(totalOutstanding)}</div><p className="text-xs text-muted-foreground">{unpaidBills.length} unpaid bills</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Outstanding</CardTitle></CardHeader><CardContent><div className="text-2xl font-bold">{currencyTotals(unpaidBills)}</div><p className="text-xs text-muted-foreground">{unpaidBills.length} unpaid bills</p></CardContent></Card>
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-destructive">Overdue</CardTitle></CardHeader><CardContent><div className="text-2xl font-bold text-destructive">{overdueBills.length}</div><p className="text-xs text-muted-foreground">past due date</p></CardContent></Card>
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Open POs</CardTitle></CardHeader><CardContent><div className="text-2xl font-bold">{pos.filter(p => p.status !== PurchaseOrderStatus.received && p.status !== PurchaseOrderStatus.cancelled).length}</div></CardContent></Card>
       </div>
@@ -743,7 +754,7 @@ function AccountsPayableView() {
                   <Badge variant={item.tone === 'action' ? 'destructive' : item.tone === 'ready' ? 'default' : 'secondary'}>
                     {item.badge}
                   </Badge>
-                  {item.amount > 0 && <span className="text-sm font-semibold">{formatCurrency(item.amount)}</span>}
+                  {item.amount > 0 && <span className="text-sm font-semibold">{formatCurrency(item.amount,item.currency)}</span>}
                 </div>
                 <p className="text-sm font-medium">{item.title}</p>
                 <p className="mt-1 text-sm text-muted-foreground">{item.detail}</p>
@@ -770,7 +781,7 @@ function AccountsPayableView() {
             <Card><CardContent className="text-center py-12"><FileStack className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" /><p className="text-muted-foreground">No vendor bills yet</p>{canManageBills && <Button onClick={openCreateBill} className="mt-4 gap-2"><Plus className="w-4 h-4" />New Bill</Button>}</CardContent></Card>
           ) : (
             <Card><CardContent className="pt-6">
-              <Table>
+              <Table className="mobile-records">
                 <TableHeader><TableRow><TableHead>Bill #</TableHead><TableHead>Vendor</TableHead><TableHead>Issue Date</TableHead><TableHead>Due Date</TableHead><TableHead className="text-right">Total</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
                 <TableBody>
                   {visibleBillRows.map(bill => {
@@ -778,18 +789,18 @@ function AccountsPayableView() {
                     const isPastDue = effectiveBillStatus(bill) === BillStatus.overdue
                     return (
                       <TableRow key={bill.id}>
-                        <TableCell className="font-mono font-medium">{bill.bill_number}</TableCell>
-                        <TableCell>{bill.vendor?.name || '—'}</TableCell>
-                        <TableCell>{displayDate(bill.issue_date)}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="Bill #" className="font-mono font-medium">{bill.bill_number}</TableCell>
+                        <TableCell data-label="Vendor">{bill.vendor?.name || '—'}</TableCell>
+                        <TableCell data-label="Issue Date">{displayDate(bill.issue_date)}</TableCell>
+                        <TableCell data-label="Due Date">
                           <div className="flex flex-col">
                             <span>{displayDate(bill.due_date)}</span>
                             {isPastDue && <span className="text-xs text-destructive">{Math.abs(daysLeft)}d overdue</span>}
                           </div>
                         </TableCell>
-                        <TableCell className="text-right font-medium">{formatCurrency(bill.total)}</TableCell>
-                        <TableCell><Badge variant={getBillStatusVariant(effectiveBillStatus(bill))}>{billStatusLabels[effectiveBillStatus(bill)]}</Badge></TableCell>
-                        <TableCell className="text-right">
+                        <TableCell data-label="Total" className="text-right font-medium">{formatCurrency(bill.total,bill.currency)}</TableCell>
+                        <TableCell data-label="Status"><Badge variant={getBillStatusVariant(effectiveBillStatus(bill))}>{billStatusLabels[effectiveBillStatus(bill)]}</Badge></TableCell>
+                        <TableCell data-label="Actions" className="text-right">
                           {bill.status !== BillStatus.paid && bill.status !== BillStatus.cancelled && canManageBills && (
                             <Button variant="ghost" size="icon" title="Mark Paid" onClick={() => {setPaymentBill(bill);setPaidOn(format(new Date(),'yyyy-MM-dd'))}}><CheckCircle className="w-4 h-4 text-green-600" /></Button>
                           )}
@@ -814,18 +825,18 @@ function AccountsPayableView() {
             <Card><CardContent className="text-center py-12"><Building2 className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" /><p className="text-muted-foreground">No vendors yet</p>{canManageVendors && <Button onClick={openCreateVendor} className="mt-4 gap-2"><Plus className="w-4 h-4" />New Vendor</Button>}</CardContent></Card>
           ) : (
             <Card><CardContent className="pt-6">
-              <Table>
+              <Table className="mobile-records">
                 <TableHeader><TableRow><TableHead>Vendor</TableHead><TableHead>Contact</TableHead><TableHead>Email</TableHead><TableHead>Phone</TableHead><TableHead>Payment Terms</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
                 <TableBody>
                   {vendors.map(v => (
                     <TableRow key={v.id}>
-                      <TableCell className="font-medium">{v.name}</TableCell>
-                      <TableCell>{v.contact_name || '—'}</TableCell>
-                      <TableCell>{v.email || '—'}</TableCell>
-                      <TableCell>{v.phone || '—'}</TableCell>
-                      <TableCell>{v.payment_terms ? `Net ${v.payment_terms}` : '—'}</TableCell>
-                      <TableCell><Badge variant={v.status === VendorStatus.active ? 'default' : 'outline'}>{vendorStatusLabels[v.status]}</Badge></TableCell>
-                      <TableCell className="text-right">
+                      <TableCell data-label="Vendor" className="font-medium">{v.name}</TableCell>
+                      <TableCell data-label="Contact">{v.contact_name || '—'}</TableCell>
+                      <TableCell data-label="Email">{v.email || '—'}</TableCell>
+                      <TableCell data-label="Phone">{v.phone || '—'}</TableCell>
+                      <TableCell data-label="Payment Terms">{v.payment_terms ? `Net ${v.payment_terms}` : '—'}</TableCell>
+                      <TableCell data-label="Status"><Badge variant={v.status === VendorStatus.active ? 'default' : 'outline'}>{vendorStatusLabels[v.status]}</Badge></TableCell>
+                      <TableCell data-label="Actions" className="text-right">
                         {canManageVendors && <>
                           <Button variant="ghost" size="icon" onClick={() => openEditVendor(v)}><Pencil className="w-4 h-4" /></Button>
                           <Button variant="ghost" size="icon" onClick={() => { setDeleteTarget({ type: 'vendor', id: v.id, label: v.name }); setDeleteDialog(true) }}><Trash2 className="w-4 h-4" /></Button>
@@ -849,18 +860,18 @@ function AccountsPayableView() {
               <Card><CardContent className="text-center py-12"><ShoppingCart className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" /><p className="text-muted-foreground">No purchase orders yet</p><Button onClick={openCreatePO} className="mt-4 gap-2"><Plus className="w-4 h-4" />New PO</Button></CardContent></Card>
             ) : (
               <Card><CardContent className="pt-6">
-                <Table>
+                <Table className="mobile-records">
                   <TableHeader><TableRow><TableHead>PO #</TableHead><TableHead>Vendor</TableHead><TableHead>Date</TableHead><TableHead>Expected</TableHead><TableHead className="text-right">Total</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
                   <TableBody>
                     {pos.map(po => (
                       <TableRow key={po.id}>
-                        <TableCell className="font-mono font-medium">{po.po_number}</TableCell>
-                        <TableCell>{po.vendor?.name || '—'}</TableCell>
-                        <TableCell>{displayDate(po.date)}</TableCell>
-                        <TableCell>{po.expected_date ? displayDate(po.expected_date) : '—'}</TableCell>
-                        <TableCell className="text-right font-medium">{po.currency ? new Intl.NumberFormat('en-US', { style: 'currency', currency: po.currency }).format(po.total) : `${po.total} · Currency unknown`}</TableCell>
-                        <TableCell><Badge variant={getPOStatusVariant(po.status)}>{purchaseOrderStatusLabels[po.status]}</Badge></TableCell>
-                        <TableCell className="text-right">
+                        <TableCell data-label="PO #" className="font-mono font-medium">{po.po_number}</TableCell>
+                        <TableCell data-label="Vendor">{po.vendor?.name || '—'}</TableCell>
+                        <TableCell data-label="Date">{displayDate(po.date)}</TableCell>
+                        <TableCell data-label="Expected">{po.expected_date ? displayDate(po.expected_date) : '—'}</TableCell>
+                        <TableCell data-label="Total" className="text-right font-medium">{po.currency ? new Intl.NumberFormat('en-US', { style: 'currency', currency: po.currency }).format(po.total) : `${po.total} · Currency unknown`}</TableCell>
+                        <TableCell data-label="Status"><Badge variant={getPOStatusVariant(po.status)}>{purchaseOrderStatusLabels[po.status]}</Badge></TableCell>
+                        <TableCell data-label="Actions" className="text-right">
                           {po.status === PurchaseOrderStatus.draft && <Button variant="ghost" size="icon" title="Mark Sent" disabled={!po.currency} onClick={() => setPOConfirmation({ po, action: 'send' })}><Send className="w-4 h-4" /></Button>}
                           {po.status === PurchaseOrderStatus.sent && <Button variant="ghost" size="icon" title="Mark Received" disabled={!po.currency} onClick={() => setPOConfirmation({ po, action: 'receive' })}><CheckCircle className="w-4 h-4 text-green-600" /></Button>}
                           <Button variant="ghost" size="sm" onClick={() => setPOHistory(po.id)}>History</Button>
@@ -904,7 +915,7 @@ function AccountsPayableView() {
       </Dialog>
 
       {/* ── Bill Dialog ── */}
-      <Dialog open={billDialog} onOpenChange={open => { if (!savingBill) setBillDialog(open) }}>
+      <Dialog open={billDialog} onOpenChange={open => { if (!savingBill) { if (!open) billCaptureVersion.current++; setBillDialog(open) } }}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>New Vendor Bill</DialogTitle><DialogDescription>Record a bill received from a vendor</DialogDescription></DialogHeader>
           <form onSubmit={handleSaveBill}>
@@ -967,14 +978,14 @@ function AccountsPayableView() {
                       </div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-12 gap-2 text-xs font-medium text-muted-foreground"><div className="col-span-5">Description</div><div className="col-span-2">Qty</div><div className="col-span-2">Rate</div><div className="col-span-2 text-right">Amount</div><div className="col-span-1" /></div>
+                  <div className="line-entry grid grid-cols-12 gap-2 text-xs font-medium text-muted-foreground"><div className="col-span-5">Description</div><div className="col-span-2">Qty</div><div className="col-span-2">Rate</div><div className="col-span-2 text-right">Amount</div><div className="col-span-1" /></div>
                   {billLines.map((line, i) => (
-                    <div key={i} className="grid grid-cols-12 gap-2 items-center">
-                      <div className="col-span-5"><Input className="h-8 text-xs" value={line.description} onChange={e => updateBillLine(i, 'description', e.target.value)} placeholder="Description" /></div>
-                      <div className="col-span-2"><Input className="h-8 text-xs" type="number" value={line.quantity} onChange={e => updateBillLine(i, 'quantity', parseFloat(e.target.value) || 0)} /></div>
-                      <div className="col-span-2"><Input className="h-8 text-xs" type="number" step="0.01" value={line.rate} onChange={e => updateBillLine(i, 'rate', parseFloat(e.target.value) || 0)} /></div>
+                    <div key={i} className="line-entry grid grid-cols-12 gap-2 items-center">
+                      <div className="col-span-5"><Input className="h-8 text-xs" aria-label={`bill line ${i+1} description`} value={line.description} onChange={e => updateBillLine(i, 'description', e.target.value)} placeholder="Description" /></div>
+                      <div className="col-span-2"><Input className="h-8 text-xs" type="number" aria-label={`bill line ${i+1} quantity`} step="0.01" value={line.quantity} onChange={e => updateBillLine(i, 'quantity', parseFloat(e.target.value) || 0)} /></div>
+                      <div className="col-span-2"><Input className="h-8 text-xs" type="number" step="0.01" aria-label={`bill line ${i+1} rate`} value={line.rate} onChange={e => updateBillLine(i, 'rate', parseFloat(e.target.value) || 0)} /></div>
                       <div className="col-span-2 text-right text-sm font-medium">{formatCurrency(line.amount)}</div>
-                      <div className="col-span-1"><Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => setBillLines(billLines.filter((_, j) => j !== i))} disabled={billLines.length <= 1}><Trash2 className="w-3 h-3" /></Button></div>
+                      <div className="col-span-1"><Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label={`Remove bill line ${i+1}`} onClick={() => setBillLines(billLines.filter((_, j) => j !== i))} disabled={billLines.length <= 1}><Trash2 className="w-3 h-3" /></Button></div>
                     </div>
                   ))}
                   <Button type="button" variant="outline" size="sm" onClick={() => setBillLines([...billLines, { description: '', quantity: 1, rate: 0, amount: 0 }])}><Plus className="w-3 h-3 mr-1" />Add Line</Button>
@@ -988,7 +999,7 @@ function AccountsPayableView() {
               <div className="space-y-2"><Label>Notes</Label><Textarea value={billForm.notes} onChange={e => setBillForm({ ...billForm, notes: e.target.value })} rows={2} /></div>
             </fieldset>
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={savingBill} onClick={() => { setBillDialog(false); if (vendorBillAttempt.unknown) void loadData() }}>{vendorBillAttempt.unknown ? 'Close and review list' : 'Cancel'}</Button>
+              <Button type="button" variant="outline" disabled={savingBill} onClick={() => { billCaptureVersion.current++; setBillDialog(false); if (vendorBillAttempt.unknown) void loadData() }}>{vendorBillAttempt.unknown ? 'Close and review list' : 'Cancel'}</Button>
               <Button type="submit" disabled={savingBill || !billForm.vendor_id}>{savingBill && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{vendorBillAttempt.unknown ? 'Retry original save' : 'Create Bill'}</Button>
             </DialogFooter>
           </form>
@@ -1020,14 +1031,14 @@ function AccountsPayableView() {
               <div className="space-y-2">
                 <Label>Items</Label>
                 <div className="border rounded-lg p-3 space-y-2">
-                  <div className="grid grid-cols-12 gap-2 text-xs font-medium text-muted-foreground"><div className="col-span-5">Description</div><div className="col-span-2">Qty</div><div className="col-span-2">Rate</div><div className="col-span-2 text-right">Amount</div><div className="col-span-1" /></div>
+                  <div className="line-entry grid grid-cols-12 gap-2 text-xs font-medium text-muted-foreground"><div className="col-span-5">Description</div><div className="col-span-2">Qty</div><div className="col-span-2">Rate</div><div className="col-span-2 text-right">Amount</div><div className="col-span-1" /></div>
                   {poLines.map((line, i) => (
-                    <div key={i} className="grid grid-cols-12 gap-2 items-center">
-                      <div className="col-span-5"><Input className="h-8 text-xs" value={line.description} onChange={e => updatePOLine(i, 'description', e.target.value)} placeholder="Item or service" /></div>
-                      <div className="col-span-2"><Input className="h-8 text-xs" type="number" value={line.quantity} onChange={e => updatePOLine(i, 'quantity', parseFloat(e.target.value) || 0)} /></div>
-                      <div className="col-span-2"><Input className="h-8 text-xs" type="number" step="0.01" value={line.rate} onChange={e => updatePOLine(i, 'rate', parseFloat(e.target.value) || 0)} /></div>
+                    <div key={i} className="line-entry grid grid-cols-12 gap-2 items-center">
+                      <div className="col-span-5"><Input className="h-8 text-xs" aria-label={`purchase order line ${i+1} description`} value={line.description} onChange={e => updatePOLine(i, 'description', e.target.value)} placeholder="Item or service" /></div>
+                      <div className="col-span-2"><Input className="h-8 text-xs" type="number" aria-label={`purchase order line ${i+1} quantity`} step="0.01" value={line.quantity} onChange={e => updatePOLine(i, 'quantity', parseFloat(e.target.value) || 0)} /></div>
+                      <div className="col-span-2"><Input className="h-8 text-xs" type="number" step="0.01" aria-label={`purchase order line ${i+1} rate`} value={line.rate} onChange={e => updatePOLine(i, 'rate', parseFloat(e.target.value) || 0)} /></div>
                       <div className="col-span-2 text-right text-sm font-medium">{formatCurrency(line.amount)}</div>
-                      <div className="col-span-1"><Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => setPOLines(poLines.filter((_, j) => j !== i))} disabled={poLines.length <= 1}><Trash2 className="w-3 h-3" /></Button></div>
+                      <div className="col-span-1"><Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label={`Remove order line ${i+1}`} onClick={() => setPOLines(poLines.filter((_, j) => j !== i))} disabled={poLines.length <= 1}><Trash2 className="w-3 h-3" /></Button></div>
                     </div>
                   ))}
                   <Button type="button" variant="outline" size="sm" onClick={() => setPOLines([...poLines, { description: '', quantity: 1, rate: 0, amount: 0 }])}><Plus className="w-3 h-3 mr-1" />Add Line</Button>
@@ -1064,5 +1075,6 @@ function AccountsPayableView() {
 export default function BillsPage() {
   const { hasCapability } = useAppState()
   const isAP = hasCapability(Capability.viewAccountsPayable)
+  if (!isAP && !hasCapability(Capability.viewBills)) return <p className="p-6">Bills are unavailable in this workspace.</p>
   return isAP ? <AccountsPayableView /> : <PersonalBillsView />
 }

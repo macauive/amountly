@@ -49,10 +49,7 @@ export default function SignUpPage() {
     if (result.error) {
       setError(result.error)
     } else if (result.needsVerification) {
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.setItem('pendingVerificationEmail', data.email)
-      }
-      router.push(`/verify?email=${encodeURIComponent(data.email)}`)
+      router.push('/verify')
     } else {
       router.push('/')
     }
@@ -61,12 +58,12 @@ export default function SignUpPage() {
   return (
     <Card className="w-full max-w-md">
       <CardHeader className="space-y-1">
-        <CardTitle className="text-2xl font-bold">Create an account</CardTitle>
+        <h1 className="text-2xl font-bold">Create an account</h1>
         <CardDescription>
           Enter your details to get started with Amountly
         </CardDescription>
       </CardHeader>
-      <form onSubmit={handleSubmit(onSubmit)}>
+      <form className="space-y-6" onSubmit={handleSubmit(onSubmit)}>
         <CardContent className="space-y-4">
           {error && (
             <div className="p-3 text-sm text-destructive bg-destructive/10 rounded-md">
@@ -99,6 +96,7 @@ export default function SignUpPage() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="password">Password</Label>
+            <p className="text-sm text-muted-foreground">Use {usesRenderBackend ? 12 : 8} or more characters with uppercase and lowercase letters and a number.</p>
             <Input
               id="password"
               type="password"

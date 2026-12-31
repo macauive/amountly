@@ -1,3 +1,4 @@
+import { readPages } from '@/services/read-pages'
 import { getSupabaseClient } from '@/lib/supabase'
 import type { Project, CreateProjectInput, UpdateProjectInput, Task, CreateTaskInput } from '@/types/models'
 
@@ -20,10 +21,7 @@ export async function getProjects(filters?: ProjectFilters): Promise<Project[]> 
     query = query.eq('user_id', filters.userId)
   }
 
-  const { data, error } = await query
-
-  if (error) throw error
-  return data as Project[]
+  return readPages<Project>(query.order('id'))
 }
 
 export async function getProject(id: string): Promise<Project | null> {

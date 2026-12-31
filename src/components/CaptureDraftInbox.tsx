@@ -8,11 +8,11 @@ import { discardCapture, getCaptureDrafts } from '@/services/capture-drafts.serv
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
-export function CaptureDraftInbox({ onResume, refreshKey=0 }: { onResume?: (draft:CaptureDraft)=>void; refreshKey?:number }) {
+export function CaptureDraftInbox({ onResume, refreshKey=0, compact=false }: { compact?:boolean; onResume?: (draft:CaptureDraft)=>void; refreshKey?:number }) {
   const {user}=useAuth()
-  return <OwnerCaptures key={`${user?.id}:${user?.organization_id}`} onResume={onResume} refreshKey={refreshKey}/>
+  return <OwnerCaptures key={`${user?.id}:${user?.organization_id}`} onResume={onResume} refreshKey={refreshKey} compact={compact}/>
 }
-function OwnerCaptures({onResume,refreshKey}:{onResume?: (draft:CaptureDraft)=>void;refreshKey:number}) {
+function OwnerCaptures({onResume,refreshKey,compact}:{compact:boolean;onResume?: (draft:CaptureDraft)=>void;refreshKey:number}) {
   const [drafts,setDrafts]=useState<CaptureDraft[]>([]), [error,setError]=useState(''), [remove,setRemove]=useState<CaptureDraft|null>(null)
   const [busy,setBusy]=useState(false), [version,setVersion]=useState(0)
   useEffect(()=>{
@@ -21,7 +21,13 @@ function OwnerCaptures({onResume,refreshKey}:{onResume?: (draft:CaptureDraft)=>v
     void getCaptureDrafts().then(rows=>{if(active)setDrafts(rows)}).catch(()=>{if(active)setError('Kept captures are unavailable. Try again before starting another capture.')})
     return ()=>{active=false}
   },[refreshKey,version])
-  if(!usesRenderBackend)return null
+  if(!usesRenderBackend || (!error && !drafts.length))return null
+  if (compact) return error ? <p role="alert" className="py-2 text-sm">{error}</p> :
+    <div className="border-t py-3 text-sm">
+      <p className="font-medium">Unfinished captures ({drafts.length})</p>
+      {drafts.map(draft=><Link className="block truncate py-2 text-primary underline" key={draft.id}
+        href={captureDraftHref(draft.id)}>Resume {draft.payload.fields.merchant || draft.file_name || 'receipt capture'}</Link>)}
+    </div>
   return <Card><CardHeader><CardTitle className="text-base">Continue a capture ({drafts.length})</CardTitle></CardHeader><CardContent className="space-y-3">
     <p className="text-sm text-muted-foreground">Private unfinished captures. These are not expenses and are excluded from financial totals. Keep up to 10, one receipt per capture.</p>
     {error&&<p role="alert">{error}<Button variant="ghost" onClick={()=>setVersion(v=>v+1)}>Try again</Button></p>}

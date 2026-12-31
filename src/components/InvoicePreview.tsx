@@ -6,12 +6,15 @@ import { formatInvoiceDate, formatInvoiceMoney, invoicePaymentSummary } from '@/
 export function InvoicePreview({ invoice, organization }: { invoice: Invoice; organization?: Organization | null }) {
   const summary = invoicePaymentSummary(invoice)
   const money = (value: number) => formatInvoiceMoney(value, invoice.currency)
+  const sender = invoice.issued_snapshot?.sender
+    ? {...invoice.issued_snapshot.sender, address:'', city:'',state:'',zip_code:''}
+    : organization
   return (
     <article aria-label="Invoice document" className="bg-white text-slate-900 p-5 sm:p-10 space-y-7 rounded-md">
       <header className="flex flex-wrap justify-between gap-4 border-b pb-5">
-        <div><h3 className="text-xl font-semibold">{organization?.name || 'Amountly'}</h3>
-          <p>{organization?.email}</p><p>{organization?.address}</p>
-          <p>{[organization?.city, organization?.state, organization?.zip_code].filter(Boolean).join(', ')}</p></div>
+        <div><h3 className="text-xl font-semibold">{sender?.name || 'Amountly'}</h3>
+          <p>{sender?.email}</p><p>{sender?.address}</p>
+          <p>{[sender?.city, sender?.state, sender?.zip_code].filter(Boolean).join(', ')}</p></div>
         <div><p className="text-xl font-semibold">Invoice {invoice.invoice_number}</p><p>{invoiceStatusLabels[invoice.status]}</p></div>
       </header>
       <dl className="grid sm:grid-cols-3 gap-4 text-sm">

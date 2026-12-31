@@ -30,3 +30,8 @@ test('record destinations and return links cannot escape fixed local routes',()=
  assert.equal(expenseNavigation(new URLSearchParams('capture='+id)).captureId,id)
  assert.equal(expenseNavigation(new URLSearchParams('capture='+id+'&expense='+id)).invalid,true)
 })
+
+test('overview currency links isolate the matching records and reject ambiguous currency filters',()=>{
+  assert.deepEqual(Array.from(filterRecords(records,parseRecordFilters(new URLSearchParams('currency=EUR'))),r=>r.currency),['EUR'])
+  assert.equal(parseRecordFilters(new URLSearchParams('currency=EUR&currency=USD')),null)
+})

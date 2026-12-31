@@ -8,8 +8,13 @@ export function calculateReview(input: unknown, periodInput: Period, asOfInput: 
   const now = new Date(`${asOf}T12:00:00`), horizon = addDays(asOf, 7)
   const source = (kind: string, id: string, label: string) => ({ kind, id, label: label.slice(0, 160),
     href: kind === 'invoices' ? `/invoices/${id}` : `/financial-review/record?kind=${kind}&id=${id}` })
+  const payments = new Map<string, typeof rows.payments>()
+  for (const payment of rows.payments) {
+    if (!payments.has(payment.invoice_id)) payments.set(payment.invoice_id, [])
+    payments.get(payment.invoice_id)!.push(payment)
+  }
   const unpaid = rows.invoices.filter(i => i.currency === period.currency && ['SENT', 'OVERDUE'].includes(i.status)).map(i => {
-    const invoice = mapInvoice({ ...i, payments: rows.payments.filter(p => p.invoice_id === i.id) })
+    const invoice = mapInvoice({ ...i, payments: payments.get(i.id) ?? [] })
     return { source: source('invoices', i.id, i.invoice_number), amount: invoice.balance_due ?? 0, due: i.due_date, overdue: i.due_date < asOf }
   }).filter(i => i.amount > 0).sort((a, b) => a.due.localeCompare(b.due) || a.source.id.localeCompare(b.source.id))
   const obligations = rows.bills.filter(b => b.currency === period.currency && !['paid', 'cancelled'].includes(b.status) && b.due_date <= horizon)
@@ -19,6 +24,13 @@ export function calculateReview(input: unknown, periodInput: Period, asOfInput: 
   const expenses = rows.expenses.filter(e => e.currency === period.currency && e.archived_at === null && e.status !== 'REJECTED')
   const inPeriod = expenses.filter(e => e.expense_date >= period.start && e.expense_date <= period.end)
   const baselineStart = addDays(period.start, -90)
+  const categories = new Map<string | null, number[]>()
+  for (const e of expenses) {
+    if (e.expense_date < baselineStart || e.expense_date >= period.start) continue
+    if (!categories.has(e.category)) categories.set(e.category, [])
+    categories.get(e.category)!.push(cents(e.amount))
+  }
+  for (const amounts of categories.values()) amounts.sort((a,b)=>a-b)
   const findings = [
     ...unpaid.filter(i => i.overdue).map(i => ({ id: `overdue:${i.source.id}`, title: 'Overdue invoice', detail: `Due ${i.due}; ${i.amount.toFixed(2)} ${period.currency} remains outstanding.`, source: i.source })),
     ...obligations.map(b => ({ id: `obligation:${b.source.id}`, title: b.overdue ? 'Past-due obligation' : 'Upcoming obligation', detail: `${b.amount.toFixed(2)} ${period.currency} due ${b.due}. Check payment arrangements before following up.`, source: b.source })),
@@ -26,7 +38,7 @@ export function calculateReview(input: unknown, periodInput: Period, asOfInput: 
   ]
   for (const e of inPeriod) {
     if (!e.category) continue
-    const baseline = expenses.filter(b => b.category === e.category && b.expense_date >= baselineStart && b.expense_date < period.start).map(b => cents(b.amount)).sort((a, b) => a - b)
+    const baseline = categories.get(e.category) ?? []
     if (baseline.length < 3) continue
     const middle = Math.floor(baseline.length / 2)
     const median = baseline.length % 2 ? baseline[middle] : (baseline[middle - 1] + baseline[middle]) / 2

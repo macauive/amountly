@@ -6,6 +6,9 @@ import { useSearchParams } from 'next/navigation'
 import { ReceiptDocument } from '@/components/ReceiptDocument'
 import { CaptureDraftInbox } from '@/components/CaptureDraftInbox'
 import { expenseHref, expenseNeedsReview } from '@/lib/expense-navigation'
+import { useAppState } from '@/contexts/AppStateContext'
+import { billMode } from '@/lib/overview'
+import { effectiveBillStatus } from '@/lib/bill-status'
 import { useAuth } from '@/contexts/AuthContext'
 import { getExpenses } from '@/services/expenses.service'
 import { getTimeEntries } from '@/services/time-entries.service'
@@ -37,6 +40,8 @@ export default function ReviewPage() {
 
 function ReviewWorkspace() {
   const { user } = useAuth()
+  const {hasCapability} = useAppState()
+  const mode = user && billMode(user.account_type,hasCapability)
   const params=useSearchParams()
   const [rows, setRows] = useState<ReviewRow[]>([])
   const [bills, setBills] = useState<(Bill | VendorBill)[]>([])
@@ -69,7 +74,7 @@ function ReviewWorkspace() {
       const [expenses, time, billRows, legacyRows] = await Promise.all([
         getExpenses(),
         user.account_type === 'personal' ? Promise.resolve([]) : getTimeEntries(),
-        user.account_type === 'personal' ? getBills() : getVendorBills(),
+        mode === 'personal' ? getBills() : mode ? getVendorBills() : [],
         canReviewLegacy ? getLegacyPaidInvoices() : Promise.resolve([]),
       ])
       if (!mounted.current || version !== loadVersion.current) return
@@ -86,7 +91,7 @@ function ReviewWorkspace() {
     } finally {
       if (mounted.current && version === loadVersion.current) setLoading(false)
     }
-  }, [user?.id, user?.organization_id, user?.account_type, canReviewLegacy, isSolo])
+  }, [user?.id, user?.organization_id, user?.account_type, canReviewLegacy, isSolo, mode])
 
   useEffect(() => { void load(); return () => { loadVersion.current++ } }, [load])
 
@@ -174,7 +179,7 @@ function ReviewWorkspace() {
         <Card><CardHeader><CardTitle>Your captured records ({own.length})</CardTitle></CardHeader><CardContent><ul>{cards(own)}</ul>{!own.length && <p>No drafts or rejected records to review.</p>}</CardContent></Card>
         <Card><CardHeader><CardTitle>Submitted for review ({pending.length})</CardTitle></CardHeader><CardContent><ul>{cards(pending)}</ul>{!pending.length && <p>No submitted records.</p>}</CardContent></Card>
       </>}
-      <Card><CardHeader><CardTitle>Open {user?.account_type === 'personal' ? 'personal' : 'vendor'} bills ({bills.length})</CardTitle></CardHeader><CardContent><p className="text-sm">{bills.filter(bill => bill.due_date < new Date().toISOString().slice(0, 10)).length} past due. Payment records and cancellation are managed on Bills.</p><Button className="mt-3" variant="outline" asChild><Link href="/bills">Review bills</Link></Button></CardContent></Card>
+      {mode && <Card><CardHeader><CardTitle>Open {user?.account_type === 'personal' ? 'personal' : 'vendor'} bills ({bills.length})</CardTitle></CardHeader><CardContent><p className="text-sm">{bills.filter(bill => effectiveBillStatus(bill) === 'overdue').length} past due. Payment records and cancellation are managed on Bills.</p><Button className="mt-3" variant="outline" asChild><Link href="/bills">Review bills</Link></Button></CardContent></Card>}
       {canReviewLegacy && <Card><CardHeader><CardTitle>Historical payments to verify ({legacyInvoices.length})</CardTitle></CardHeader><CardContent><p className="text-sm text-muted-foreground">These invoices were marked Paid without recorded receipts. Review evidence before including them in cash totals.</p><ul>{legacyInvoices.map(invoice => <li key={invoice.id} className="flex flex-wrap items-center justify-between gap-3 border-b py-3"><span>{invoice.invoice_number} · {invoice.total} {invoice.currency}</span><Button variant="outline" size="sm" asChild><Link href={`/invoices/${invoice.id}`}>Review payment evidence</Link></Button></li>)}</ul>{!legacyInvoices.length && <p className="mt-3 text-sm">No historical payments awaiting review.</p>}</CardContent></Card>}
     </>}
     {history && <RecordHistoryDialog kind={history.kind} id={history.record.id} onClose={() => setHistory(null)} />}

@@ -10,6 +10,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "tsc --noEmit",
+    "test": "node scripts/check.cjs",
+    "check": "node scripts/check.cjs --release",
     "test:security": "node --test tests/security.test.cjs tests/security-headers.test.cjs tests/origin-authorization.test.cjs tests/data-errors.test.cjs",
     "test:security:db": "node tests/security-db.cjs",
     "test:pdf": "node --test tests/pdf.test.cjs",

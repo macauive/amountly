@@ -29,11 +29,11 @@ test('AI receives effective bill statuses without modifying financial records', 
   const ai = load({'@/lib/ai/client':{runAiTask: async (_task,input) => {payload=input;return {}}}})('src/lib/dashboard-ai.ts')
   const overdue = Object.freeze({id:'qa',name:'Sample',bill_number:'Sample',amount:10,total:10,due_date:'2000-01-01',status:'upcoming'})
   const cancelled = {...overdue,status:'cancelled'}
-  await ai.getDashboardAiInsights({accountType:'business',searchQuery:'',candidateHrefs:[],bills:[overdue,cancelled],expenses:[],workData:{invoices:[],expenses:[],timeEntries:[],vendorBills:[overdue,cancelled]}})
-  assert.equal(payload.bills[0].status,'overdue')
-  assert.equal(payload.workData.vendorBills[0].status,'overdue')
-  assert.equal(payload.bills[1].status,'cancelled')
-  assert.equal(payload.workData.vendorBills[1].status,'cancelled')
+  const totals = app('src/lib/overview.ts').overview('2026-09','USD',[],[],[overdue,cancelled].map(b=>({...b,currency:'USD'})))
+  await ai.getDashboardAiInsights('2026-09','USD',totals,true,true)
+  assert.equal(payload.overdueBills,1)
+  assert.equal(payload.payable,10)
+  assert.ok(!JSON.stringify(payload).includes('Sample'))
   assert.equal(overdue.status,'upcoming')
 })
 

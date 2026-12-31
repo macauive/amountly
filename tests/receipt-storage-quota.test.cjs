@@ -20,6 +20,7 @@ test('real receipt/draft storage budgets are atomic, unavoidable, replayable and
     }
     await admin.query(fs.readFileSync('ops/render/platform.sql','utf8'))
     await admin.query(fs.readFileSync('ops/render/capture-drafts.sql','utf8'))
+    await admin.query('create table public.expenses (user_id uuid, receipt_path text)')
     const migration=fs.readFileSync('ops/render/receipt-storage-quota.sql','utf8')
     let identity=owners[0]
     const {AiHttpError}=loadApp()('src/lib/ai/server.ts')
@@ -70,6 +71,27 @@ test('real receipt/draft storage budgets are atomic, unavoidable, replayable and
     const seedCapture=(id,owner,bytes,type='application/pdf')=>admin.query('insert into amountly_files.capture_drafts(id,owner_id,payload,file_name,content_type,contents,file_sha256) values($1,$2,$3,\'sample\',$4,$5,$6)',[id,owner,payload,type,bytes,createHash('sha256').update(bytes).digest('hex')])
     const captureHeaders=id=>({'x-capture-id':id,'x-capture-revision':'1'})
     const readCapture=(id,revision=1)=>captures.GET(new Request('http://127.0.0.1:4174/api/capture-drafts?id='+id+'&file=1&revision='+revision,{headers:{authorization:'fixture'}}))
+    const retryHeaders = {'x-upload-id':randomUUID()}
+    const attempts = await Promise.all([upload(Buffer.from('%PDF-test'),retryHeaders),upload(Buffer.from('%PDF-test'),retryHeaders)])
+    assert.deepEqual(attempts.map(r=>r.status),[201,201])
+    const uploadedPath=(await attempts[0].json()).path
+    assert.equal(uploadedPath,(await attempts[1].json()).path)
+    const staged = async()=>Number((await admin.query(fs.readFileSync('ops/render/staged-receipts.sql','utf8'))).rows[0].staged_objects)
+    assert.equal(await staged(),0)
+    await admin.query("update amountly_files.receipts set created_at=now()-interval '8 days' where path=$1",[uploadedPath])
+    assert.equal(await staged(),1)
+    const transaction=await admin.connect()
+    try {
+      await transaction.query('begin')
+      await transaction.query('insert into public.expenses values ($1,$2)',[identity,uploadedPath])
+      await transaction.query('rollback')
+    } finally {transaction.release()}
+    assert.equal(await staged(),1)
+    await admin.query('insert into public.expenses values ($1,$2)',[identity,uploadedPath])
+    await admin.query('update public.expenses set receipt_path=null')
+    assert.equal(await staged(),0,'previously linked evidence stays protected')
+    assert.equal((await upload(Buffer.from('%PDF-changed'),retryHeaders)).status,409)
+    await admin.query('delete from amountly_files.receipts')
     await seed(owners[0],24,max)
     const body=Buffer.alloc(max);body.write('%PDF-')
     const concurrent=await Promise.all([upload(body),upload(body)])

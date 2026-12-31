@@ -85,7 +85,7 @@ async function main() {
     // subsequent migrations against real data created by those commands.
     const incrementalMigrations = workflowMigrations.filter(name => name >= '20260926044850')
     const pendingMigrations = incrementalUpgrade ? incrementalMigrations : upgrade ? workflowMigrations : []
-    for (const name of migrations.filter(name => !pendingMigrations.includes(name) && name !== taxWorkspace)) {
+    for (const name of migrations.filter(name => !pendingMigrations.includes(name) && name !== taxWorkspace && !name.startsWith('20261230210000'))) {
       if (name.startsWith('020_')) {
         sql('grant select, insert, update, delete on all tables in schema public to authenticated; grant usage, select on all sequences in schema public to authenticated')
       }
@@ -136,6 +136,7 @@ async function main() {
     const checkTaxWorkspace = () => {
       sql(filingMigration)
       sql(filingMigration)
+      sql(fs.readFileSync('supabase/migrations/20261230210000_workflow_consistency.sql','utf8'))
       assert.equal(asUser(1, `select organization_id from public.tax_filings where id='${id(1400)}'`), id(100))
       assert.equal(asUser(6, `select organization_id is null from public.tax_filings where id='${id(1401)}'`), 't')
       for (const org of [null, 101, 999]) denied(() => asUser(1, filingInsert(1, org, 1402)))
@@ -149,7 +150,18 @@ async function main() {
       assert.equal(asUser(5, `select count(*) from public.tax_filings where id='${id(1402)}'`), '0')
       asUser(1, 'select public.seed_quarterly_estimates(2026)', true)
       assert.equal(asUser(1, `select count(*) from public.tax_filings where form_type='1040-ES' and organization_id='${id(100)}'`), '4')
+      asUser(1, 'select public.seed_quarterly_estimates(2026)', true)
+      assert.equal(asUser(1, "select count(*) from public.tax_filings where form_type='1040-ES' and tax_period_end='2026-05-31'"), '1')
+      const version = asUser(1, `select updated_at from public.tax_filings where id='${id(1402)}'`)
+      asUser(1, `update public.tax_filings set status='filed', amount_paid=12 where id='${id(1402)}'`, true)
+      asUser(1, `update public.tax_filings set amount_paid=0 where id='${id(1402)}' and updated_at='${version}'`, true)
+      assert.equal(asUser(1, `select amount_paid=12 and status='filed' from public.tax_filings where id='${id(1402)}'`), 't')
       assert.equal(sql("select convalidated from pg_constraint where conrelid='public.tax_filings'::regclass and conname='tax_filings_organization_id_fkey'"), 't')
+      asUser(1, `update public.tax_filings set notes='Changed after filing' where id='${id(1402)}'`,true)
+      assert.equal(sql(`select count(*) from amountly_private.filing_history where filing_id='${id(1402)}'
+        and after_state->>'status'='filed' and (after_state->>'paid')::numeric=12`),'2')
+      denied(()=>asUser(1,'select * from amountly_private.filing_history'))
+      denied(()=>asUser(1,'select public.seed_quarterly_estimates(2027)'),'22023')
       console.log('PASS: tax workspace migration repairs legacy references and enforces scope, immutability, RLS and quarterly seeding')
     }
     if (!upgrade && !incrementalUpgrade) checkTaxWorkspace()
@@ -351,7 +363,13 @@ async function main() {
     assert.equal(asUser(1,`select status || ':' || paid_at::date from invoices where id='${id(500)}'`),'PAID:2026-01-15')
     assert.equal(asUser(1,`select count(*) from invoice_events where invoice_id='${id(500)}' and action='payment_recorded'`),'2')
     asUser(6,save(501,{...payload,client_id:id(202)}),true)
-    asUser(6,action(501,'issue'),true)
+    if (!upgrade && !incrementalUpgrade) {
+      const issue = `select issue_with_sender('${id(501)}',${version(501)},'Example Studio',null)`
+      denied(()=>asUser(5,issue))
+      asUser(6,issue,true)
+      assert.equal(asUser(6,`select issued_snapshot->'sender'->>'name' from invoices where id='${id(501)}'`),'Example Studio')
+      denied(()=>asUser(6,issue),'22023')
+    } else asUser(6,action(501,'issue'),true)
     asUser(6,payment(501,603,220),true)
     assert.equal(asUser(6,`select status from invoices where id='${id(501)}'`),'PAID')
     asUser(1,save(502),true)

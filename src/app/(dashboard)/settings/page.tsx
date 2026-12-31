@@ -60,42 +60,7 @@ const MONTHS = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ]
 
-const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'CHF', 'MXN']
-
-const INTEGRATIONS = [
-  {
-    title: 'Bank Accounts',
-    icon: '🏦',
-    description: 'Connect your bank accounts for automatic transaction import and reconciliation.',
-  },
-  {
-    title: 'Stripe',
-    icon: '💳',
-    description: 'Accept credit card payments and automatically mark invoices as paid.',
-  },
-  {
-    title: 'PayPal',
-    icon: '🅿️',
-    description: 'Accept PayPal payments from clients.',
-  },
-  {
-    title: 'QuickBooks',
-    icon: '📊',
-    description: 'Sync your accounting data with QuickBooks Online.',
-  },
-  {
-    title: 'Xero',
-    icon: '🔄',
-    description: 'Two-way sync with Xero accounting software.',
-  },
-  {
-    title: 'Developer API',
-    icon: '⚡',
-    description: 'Access your data programmatically via a REST API.',
-  },
-]
-
-// ─── Settings Page ────────────────────────────────────────────
+import { supportedReceiptCurrencies as CURRENCIES } from '@/lib/ai/receipt-contract'
 
 export default function SettingsPage() {
   const { user, organization, refreshUser } = useAuth()
@@ -618,27 +583,7 @@ export default function SettingsPage() {
         {/* ── Integrations ── */}
         <TabsContent value="integrations" className="mt-6">
           {process.env.NEXT_PUBLIC_BACKEND === 'render' && <Card className="mb-4"><CardHeader><CardTitle>ChatGPT</CardTitle><CardDescription>Review permitted financial records through a read-only connection.</CardDescription></CardHeader><CardContent><a href="/chatgpt/connections" className="underline">Manage ChatGPT access</a><p className="mt-2 text-sm text-muted-foreground">Start linking from ChatGPT. Amountly keeps its account and organization permissions.</p></CardContent></Card>}
-          <div className="grid gap-4 sm:grid-cols-2">
-            {INTEGRATIONS.map((integration) => (
-              <Card key={integration.title}>
-                <CardHeader className="pb-3">
-                  <CardTitle className="flex items-center justify-between text-base">
-                    <span className="flex items-center gap-2">
-                      <span>{integration.icon}</span>
-                      {integration.title}
-                    </span>
-                    <Badge variant="secondary">Coming Soon</Badge>
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-sm text-muted-foreground">{integration.description}</p>
-                  <Button variant="outline" size="sm" className="mt-3" disabled>
-                    Connect
-                  </Button>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
+          {process.env.NEXT_PUBLIC_BACKEND !== 'render' && <p>No integrations available for this workspace.</p>}
         </TabsContent>
 
         {/* ── Data & Export ── */}

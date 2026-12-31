@@ -95,11 +95,11 @@ export default function HomePage() {
     <main className="min-h-screen bg-background text-foreground">
       <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 py-5 sm:px-6 lg:px-8">
         <header className="flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-3" aria-label="Amountly home">
+          <Link href="/" className="flex items-center gap-1 sm:gap-3" aria-label="Amountly home">
             <AmountlyLogo />
-            <span className="text-lg font-semibold">Amountly</span>
+            <span className="hidden text-lg font-semibold min-[380px]:inline">Amountly</span>
           </Link>
-          <nav className="flex items-center gap-3">
+          <nav className="flex items-center gap-1 sm:gap-3">
             <Button asChild variant="ghost" className="h-9 px-3">
               <Link href="/login">Log In</Link>
             </Button>
@@ -112,10 +112,10 @@ export default function HomePage() {
         <section className="grid flex-1 items-center gap-8 py-14 lg:grid-cols-[0.95fr_1.05fr]">
           <div className="max-w-xl">
             <h1 className="text-4xl font-bold leading-tight tracking-normal sm:text-5xl">
-              Know what needs attention next.
+              From receipt to paid invoice.
             </h1>
             <p className="mt-5 text-lg leading-8 text-muted-foreground">
-              Amountly is a simple accounting workspace for bills, expenses, invoices, and tax prep. It keeps the next financial action clear without turning your day into accounting work.
+              Keep your solo business organized. Capture expenses, track time, issue invoices and prepare records for your accountant.
             </p>
             <div className="mt-7 flex flex-col gap-3 sm:flex-row">
               <Button asChild className="h-11 px-5">

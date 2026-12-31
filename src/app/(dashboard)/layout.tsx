@@ -1,7 +1,9 @@
 'use client'
 
 import { Suspense, useEffect, useState } from 'react'
+import { SearchScope } from '@/components/SearchScope'
 import { RecordSearch } from '@/components/RecordSearch'
+import Link from 'next/link'
 import { useRouter, usePathname } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppState, type TabId } from '@/contexts/AppStateContext'
@@ -41,7 +43,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useTheme } from 'next-themes'
-import { FloatingActionButton } from '@/components/FloatingActionButton'
+import { QuickActions } from '@/components/QuickActions'
 import { AmountlyLogo } from '@/components/AmountlyLogo'
 import { accountTypeLabels } from '@/types/enums'
 
@@ -68,10 +70,18 @@ export default function DashboardLayout({
 }) {
   const router = useRouter()
   const pathname = usePathname() ?? ''
-  const { logout, user, isLoading, isAuthenticated, isProfileReady, recoveryPath, session } = useAuth()
+  const { logout, error, refreshUser, user, isLoading, isAuthenticated, isProfileReady, recoveryPath, session } = useAuth()
   const { visibleTabs, organization } = useAppState()
-  const { theme, setTheme } = useTheme()
+  const { resolvedTheme: theme, setTheme } = useTheme()
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [mobile,setMobile] = useState(false)
+  useEffect(()=>{
+    const query=window.matchMedia('(max-width: 767px)')
+    const sync=()=>setMobile(query.matches)
+    sync()
+    query.addEventListener('change',sync)
+    return ()=>query.removeEventListener('change',sync)
+  },[])
   const [mobileOpen, setMobileOpen] = useState(false)
 
   useEffect(() => {
@@ -88,6 +98,13 @@ export default function DashboardLayout({
 
     router.replace('/login')
   }, [isLoading, recoveryPath, router, session])
+
+  if (session && error && !isLoading && !isProfileReady && !recoveryPath) {
+    return <main className="mx-auto max-w-md space-y-4 p-8">
+      <h1 className="text-xl font-semibold">Workspace unavailable</h1><p role="alert">{error}</p>
+      <Button onClick={refreshUser}>Retry</Button> <Button variant="outline" onClick={logout}>Sign out</Button>
+    </main>
+  }
 
   if (isLoading || (session && !isProfileReady && !recoveryPath)) {
     return (
@@ -107,7 +124,6 @@ export default function DashboardLayout({
 
   const handleLogout = async () => {
     await logout()
-    router.push('/login')
   }
 
   const getActiveTab = (): TabId | null => {
@@ -144,26 +160,26 @@ export default function DashboardLayout({
           </div>
           <nav aria-label="Main navigation" className="flex-1 overflow-auto p-2">
             {[
-              { label: 'Overview', ids: ['home'] },
+              { label: '', ids: ['home'] },
               { label: 'Money in', ids: ['invoices'] },
               { label: 'Money out', ids: ['review', 'bills', 'expenses'] },
-              { label: 'Contacts', ids: ['contacts'] },
+              { label: 'Directory', ids: ['contacts','clients'] },
               { label: 'Work', ids: ['projects', 'time'] },
-              { label: 'Reports & taxes', ids: ['tax', 'accounting'] },
+              { label: 'Reports & taxes', ids: ['financial-review','reports','tax','accounting'] },
               { label: 'Workspace', ids: ['team', 'payroll', 'inventory', 'settings'] },
             ].map(group => {
               const tabs = group.ids.flatMap(id => visibleTabs.filter(tab => tab.id === id))
               if (!tabs.length) return null
               return <div key={group.label} className="mb-3">
-                <div className="text-xs font-medium text-muted-foreground px-2 py-2">{group.label}</div>
+                {group.label && <div className="text-xs font-medium text-muted-foreground px-2 py-2">{group.label}</div>}
                 <ul className="space-y-1">{tabs.map(tab => {
                   const Icon = iconMap[tab.icon] || LayoutDashboard
-                  return <li key={tab.id}><button
-                    onClick={() => { router.push(tab.path); setMobileOpen(false) }}
+                  return <li key={tab.id}><Link href={tab.path} prefetch={false}
+                    onClick={() => setMobileOpen(false)}
                     aria-current={activeTab === tab.id ? 'page' : undefined}
-                    className={cn('flex items-center gap-3 w-full rounded-md px-2 py-2 text-sm transition-colors hover:bg-accent hover:text-accent-foreground', activeTab === tab.id && 'bg-accent text-accent-foreground font-medium')}>
+                    className={cn('flex items-center gap-3 w-full rounded-md px-2 py-2 text-sm transition-colors hover:bg-accent hover:text-accent-foreground', activeTab === tab.id && 'bg-primary/10 text-primary font-semibold')}>
                     <Icon className="h-4 w-4" /><span>{tab.id === 'home' ? 'Overview' : tab.label}</span>
-                  </button></li>
+                  </Link></li>
                 })}</ul>
               </div>
             })}
@@ -187,7 +203,8 @@ export default function DashboardLayout({
   )
 
   return (
-    <div className="flex h-screen w-full">
+    <SearchScope key={`${user?.id}:${user?.organization_id}`}>
+    <div className="flex h-dvh w-full">
       {/* Sidebar */}
       <aside
         className={cn(
@@ -195,7 +212,7 @@ export default function DashboardLayout({
           sidebarOpen ? 'w-64' : 'w-0 border-r-0'
         )}
       >
-        {sidebarContent}
+        {sidebarOpen && sidebarContent}
       </aside>
 
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -207,21 +224,21 @@ export default function DashboardLayout({
       {/* Main content */}
       <div className="min-w-0 flex-1 flex flex-col overflow-hidden">
         <header className="h-14 border-b bg-background/95 backdrop-blur-sm supports-backdrop-filter:bg-background/60 shrink-0">
-          <div className="flex h-full items-center gap-4 px-4">
+          <div className="flex h-full items-center gap-1 px-2 sm:gap-3 sm:px-4">
             <Button
               variant="ghost"
               size="icon"
               onClick={() => { if (window.matchMedia('(max-width: 767px)').matches) setMobileOpen(true); else setSidebarOpen(!sidebarOpen) }}
-              className="h-7 w-7"
+              className="h-9 w-9" aria-expanded={mobile ? mobileOpen : sidebarOpen}
             >
               <PanelLeft className="h-4 w-4" />
               <span className="sr-only">Toggle Sidebar</span>
             </Button>
             <Suspense fallback={null}><RecordSearch /></Suspense>
-            <div className="flex-1" />
+            <QuickActions />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="flex items-center gap-2">
+                <Button variant="ghost" aria-label="Account menu" className="flex items-center gap-2 px-1 sm:px-3">
                   <Avatar className="h-8 w-8">
                     <AvatarImage src={user?.avatar_url} />
                     <AvatarFallback>{getUserInitials()}</AvatarFallback>
@@ -255,7 +272,7 @@ export default function DashboardLayout({
         </header>
         <main className="flex-1 overflow-auto">{children}</main>
       </div>
-      <FloatingActionButton />
     </div>
+    </SearchScope>
   )
 }

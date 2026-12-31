@@ -256,7 +256,7 @@ export default function ClientsPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <Table>
+            <Table className="mobile-records">
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
@@ -270,9 +270,9 @@ export default function ClientsPage() {
               <TableBody>
                 {clients.map((client) => (
                   <TableRow key={client.id}>
-                    <TableCell className="font-medium">{client.name}</TableCell>
-                    <TableCell>{client.contact_name || '-'}</TableCell>
-                    <TableCell>
+                    <TableCell data-label="Name" className="font-medium">{client.name}</TableCell>
+                    <TableCell data-label="Contact">{client.contact_name || '-'}</TableCell>
+                    <TableCell data-label="Email">
                       {client.email ? (
                         <span className="flex items-center gap-1">
                           <Mail className="w-3 h-3" />
@@ -280,7 +280,7 @@ export default function ClientsPage() {
                         </span>
                       ) : '-'}
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Phone">
                       {client.phone ? (
                         <span className="flex items-center gap-1">
                           <Phone className="w-3 h-3" />
@@ -288,23 +288,23 @@ export default function ClientsPage() {
                         </span>
                       ) : '-'}
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Status">
                       <Badge variant={client.is_active ? 'default' : 'secondary'}>
                         {client.is_active ? 'Active' : 'Inactive'}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell data-label="Actions" className="text-right">
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => openEditDialog(client)}
+                        aria-label={`Edit ${client.name}`} onClick={() => openEditDialog(client)}
                       >
                         <Pencil className="w-4 h-4" />
                       </Button>
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => {
+                        aria-label={`Archive ${client.name}`} onClick={() => {
                           setSelectedClient(client)
                           setDeleteDialogOpen(true)
                         }}
@@ -376,7 +376,7 @@ export default function ClientsPage() {
                   </div>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="name">Company/Client Name *</Label>
                   <Input
@@ -395,7 +395,7 @@ export default function ClientsPage() {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="email">Email</Label>
                   <Input
@@ -422,7 +422,7 @@ export default function ClientsPage() {
                   onChange={(e) => setFormData({ ...formData, address: e.target.value })}
                 />
               </div>
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="city">City</Label>
                   <Input

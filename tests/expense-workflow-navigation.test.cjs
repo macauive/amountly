@@ -25,7 +25,7 @@ function text(value) {
 
 // Render the actual pages with synthetic already-authorized service results.
 // Effects and service calls are disabled; navigation cannot create or change records.
-function renderPage(page, accountType, expenses, time = []) {
+function renderPage(page, accountType, expenses, time = [], invoiceState='ready') {
   let slot = 0
   const review = page === 'review'
   const overrides = {
@@ -35,7 +35,7 @@ function renderPage(page, accountType, expenses, time = []) {
         const index = slot++
         const replacements = review
           ? { 0: [...expenses.map(record => ({ kind: 'expenses', record })), ...time.map(record => ({ kind: 'time_entries', record }))], 4: false }
-          : { 1: expenses, 2: { invoices: [], expenses, timeEntries: [], vendorBills: [] } }
+          : { 0: { rows: expenses, status:'ready' }, 2: {rows:[],status:invoiceState} }
         return [Object.hasOwn(replacements, index) ? replacements[index] : initial, () => {}]
       },
       useEffect: () => {}, useCallback: callback => callback, useRef: initial => ({ current: initial }),
@@ -45,11 +45,12 @@ function renderPage(page, accountType, expenses, time = []) {
     '@/contexts/AuthContext': { useAuth: () => ({ user: { id: owner, account_type: accountType, name: 'Synthetic owner', role: 'OWNER' } }) },
     '@/contexts/AppStateContext': { useAppState: () => ({ hasCapability: () => true }) },
     '@/lib/dashboard-ai': { getDashboardAiInsights: () => assert.fail('Navigation test must not call AI') },
+    '@/components/CaptureDraftInbox': { CaptureDraftInbox:'CaptureDraftInbox' },
     '@/components/TimeBillingDialog': { isTimeReserved: () => false },
     '@/components/RecordHistoryDialog': { RecordHistoryDialog: 'RecordHistoryDialog' },
     sonner: { toast: { error: () => {}, success: () => {} } },
   }
-  for (const module of ['expenses', 'time-entries', 'accounts-payable', 'bills', 'invoices', 'review']) {
+  for (const module of ['expenses', 'time-entries', 'accounts-payable', 'bills', 'invoices', 'review', 'overview']) {
     overrides[`@/services/${module}.service`] = new Proxy({}, {
       get: () => () => assert.fail('Navigation rendering must not read or write services'),
     })
@@ -63,7 +64,7 @@ function renderPage(page, accountType, expenses, time = []) {
   return tree
 }
 
-test('receipt capture is the first work quick action; personal actions remain unchanged', () => {
+test('receipt capture is the first work quick action; personal actions have distinct destinations', () => {
   const { getQuickActions } = loadApp()('src/lib/quick-actions.ts')
   for (const account of ['freelancer', 'business']) {
     const actions = getQuickActions(account)
@@ -74,8 +75,8 @@ test('receipt capture is the first work quick action; personal actions remain un
     assert.equal(actions.length, 4)
   }
   assert.deepEqual(Array.from(getQuickActions('personal'), action => [action.id, action.label, action.href]), [
-    ['pay-bill', 'Pay Bill', '/bills'], ['add-expense', 'Add Expense', '/expenses'],
-    ['add-bill', 'Add Bill', '/bills'], ['record-payment', 'Record Payment', '/bills'],
+    ['add-expense','Add expense','/expenses?action=new'], ['add-bill','Add bill','/bills?action=new'],
+    ['record-payment','Review unpaid bills','/bills'],
   ])
 })
 
@@ -83,7 +84,7 @@ test('work dashboards link receipt capture, the draft filter, and the exact save
   for (const account of ['freelancer', 'business']) {
     const links = elements(renderPage('dashboard', account, [expense])).filter(node => node.type === 'Link')
     assert.ok(links.some(node => node.props.href === '/expenses?action=upload-receipt' && text(node).includes('Upload a receipt')))
-    assert.ok(links.some(node => node.props.href === '/expenses?status=DRAFT' && text(node) === '1 expense drafts to review'))
+    assert.ok(links.some(node => node.props.href === (account==='freelancer'?'/expenses?review=needs-review':'/expenses?status=DRAFT') && text(node).includes('1 expense to review')))
     assert.ok(links.some(node => node.props.href === `/expenses?expense=${expenseId}` && text(node).includes('Synthetic receipt')))
   }
 })
@@ -91,7 +92,7 @@ test('work dashboards link receipt capture, the draft filter, and the exact save
 test('personal recent expenses link the saved record without changing the personal capture action', () => {
   const links = elements(renderPage('dashboard', 'personal', [expense])).filter(node => node.type === 'Link')
   assert.ok(links.some(node => node.props.href === `/expenses?expense=${expenseId}`))
-  assert.ok(links.some(node => node.props.href === '/expenses' && text(node).includes('Add Expense')))
+  assert.ok(links.some(node => node.props.href === '/expenses?action=new' && text(node).includes('Add expense')))
   assert.equal(links.some(node => node.props.href === '/expenses?action=upload-receipt'), false)
 })
 
@@ -110,4 +111,17 @@ test('malformed service record IDs never become expense query URLs', () => {
   const reviewLinks = elements(renderPage('review', 'freelancer', [malformed])).filter(node => node.type === 'Link' && text(node) === 'Open')
   assert.equal(dashboardLinks[0].props.href, '/expenses')
   assert.equal(reviewLinks[0].props.href, '/expenses')
+})
+
+test('slow and unavailable invoices never render zero or offer a partial AI summary',()=>{
+  for (const state of ['loading','error']) {
+    const tree = renderPage('dashboard','freelancer',[expense],[],state)
+    const links=elements(tree).filter(node=>node.type==='Link')
+    const item=links.find(link=>text(link).includes('Outstanding'))
+    assert.match(text(item),state==='loading'?/Loading/:/Unavailable/)
+    assert.doesNotMatch(text(item),/0.00/)
+    assert.ok(links.some(link=>text(link).includes('Synthetic receipt')))
+    assert.ok(!elements(tree).some(node=>node.props?.totals))
+    if (state==='error') assert.match(text(tree),/Retry invoices/)
+  }
 })

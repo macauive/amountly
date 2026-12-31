@@ -20,3 +20,11 @@ The original Figma project is available at https://www.figma.com/design/OdNWnKLo
 Run `npm i` to install the dependencies.
 
 Run `npm run dev` to start the development server.
+
+## Validation and release
+
+Use Node 22.13 or later and PostgreSQL tooling with `pg_config`, `initdb` and `pg_ctl` on the local machine. Run as an ordinary user with permission to start temporary PostgreSQL clusters.
+
+- `npm test` runs the source-level CommonJS and TypeScript tests, including disposable database fixtures.
+- `npm run check` runs TypeScript, those tests, database security and both upgrade rehearsals, a Render-mode production build and the bundled receipt worker tests. Use a clean checkout without production environment files.
+- [Audit implementation and rollout](docs/audit-implementation.md) describes the required database changes, limits and browser checks.

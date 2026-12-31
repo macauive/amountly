@@ -199,7 +199,7 @@ export enum InvoiceStatus {
 
 export const invoiceStatusLabels: Record<InvoiceStatus, string> = {
   [InvoiceStatus.draft]: 'Draft',
-  [InvoiceStatus.sent]: 'Sent',
+  [InvoiceStatus.sent]: 'Issued',
   [InvoiceStatus.paid]: 'Paid',
   [InvoiceStatus.overdue]: 'Overdue',
   [InvoiceStatus.cancelled]: 'Cancelled',

@@ -44,7 +44,7 @@ function harness(options = {}) {
       process: { env: {
         NEXT_PUBLIC_SUPABASE_URL: 'https://auth.example.invalid',
         NEXT_PUBLIC_SUPABASE_ANON_KEY: 'synthetic-public-test-key',
-        OPENAI_API_KEY: 'synthetic-local-test-key',
+        OPENAI_API_KEY: options.noProvider ? undefined : 'synthetic-local-test-key',
         NODE_ENV: options.nodeEnv ?? 'production',
         ...(options.appOrigin !== undefined ? { AMOUNTLY_APP_ORIGIN: options.appOrigin } : {}),
       } },
@@ -283,17 +283,20 @@ test('dashboard sends only permitted summary fields, never receipt credentials o
     receipt_url: 'https://storage.example.invalid/receipt?token=synthetic',
     user_id: 'synthetic-owner', project: { private_field: 'not-for-ai' },
   }
-  await h.load('src/lib/dashboard-ai.ts').getDashboardAiInsights({
-    accountType: 'personal', searchQuery: '', candidateHrefs: ['/expenses'], bills: [], expenses: [expense],
-    workData: { invoices: [], expenses: [], timeEntries: [], vendorBills: [] },
-  })
+  const totals = require('./load-app.cjs')()('src/lib/overview.ts').overview('2026-09','USD',
+    Array(101).fill({...expense, currency:'USD', receipt_url:null, receipt_path:'private'}),[],[])
+  await h.load('src/lib/dashboard-ai.ts').getDashboardAiInsights('2026-09','USD',totals,false,false)
+  assert.equal(payload.spending,505)
+  assert.equal(payload.missingReceipts,0)
+  assert.ok(!JSON.stringify(payload).includes('Example'))
+  assert.ok(!('received' in payload))
   const serialized = JSON.stringify(payload)
   assert.ok(!serialized.includes('receipt_url'))
   assert.ok(!serialized.includes('synthetic-owner'))
   assert.ok(!serialized.includes('not-for-ai'))
   const { payloadSchemas } = h.load('src/lib/ai/contracts.ts')
   assert.equal(payloadSchemas.dashboard_insights.safeParse(payload).success, true)
-  payload.expenses[0].receipt_url = expense.receipt_url
+  payload.receipt_url = expense.receipt_url
   assert.equal(payloadSchemas.dashboard_insights.safeParse(payload).success, false)
 })
 
@@ -338,4 +341,11 @@ test('invoice records preserve issued states, partial balances, currency and iss
   assert.equal(mapInvoice({status:'PAID',total:100}).balance_due,0)
   assert.equal(mapInvoice({status:'CANCELLED',total:100}).balance_due,0)
   assert.throws(() => normalizeInvoiceStatus('unexpected'))
+})
+
+test('unconfigured AI does not charge a request to the user quota', async()=>{
+  const h=harness({noProvider:true})
+  assert.equal((await h.load('src/app/api/ai/route.ts').POST(request())).status,503)
+  assert.equal(h.calls.quota,0)
+  assert.equal(h.calls.provider,0)
 })

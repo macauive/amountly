@@ -5,6 +5,7 @@ import { ExpenseStatus,InvoiceStatus,BillStatus,expenseStatusLabels,invoiceStatu
 export const recordStatuses=[...new Set([...Object.values(ExpenseStatus),...Object.values(InvoiceStatus),...Object.values(BillStatus)])]
 export const recordKinds = ['expenses','invoices','bills','vendor_bills'] as const
 export const recordFiltersSchema = z.object({
+  currency:z.union([z.literal('all'),z.string().regex(/^[A-Z]{3}$/)]).default('all'),
   q: z.string().max(100).default(''), start: z.union([z.literal(''),z.string().date()]).default(''),
   end: z.union([z.literal(''),z.string().date()]).default(''),
   kind: z.enum(['all',...recordKinds]).default('all'),
@@ -13,7 +14,7 @@ export const recordFiltersSchema = z.object({
 }).strict().refine(f => !f.start || !f.end || f.start <= f.end, 'Invalid date range')
 export type RecordFilters = z.infer<typeof recordFiltersSchema>
 export type SearchRecord = { id: string; kind: typeof recordKinds[number]; label: string; detail: string; amount: number; currency: string; date: string; status: string; receipt: boolean }
-export const emptyRecordFilters: RecordFilters = { q:'',start:'',end:'',kind:'all',status:'all',receipt:'all' }
+export const emptyRecordFilters: RecordFilters = { currency:'all',q:'',start:'',end:'',kind:'all',status:'all',receipt:'all' }
 const filterKeys = Object.keys(emptyRecordFilters)
 export function parseRecordFilters(params: URLSearchParams) {
   if (filterKeys.some(k => params.getAll(k).length > 1)) return null
@@ -54,6 +55,7 @@ export function filterRecords(records: readonly SearchRecord[], filters: RecordF
     const text = `${record.label} ${record.detail} ${record.amount.toFixed(2)} ${recordStatusLabel(record.status)} ${record.kind.replace('_',' ')} ${record.date.slice(0,10)}`.normalize('NFKC').toLocaleLowerCase('en-US')
     return terms.every(term => text.includes(term)) && (filters.kind === 'all' || filters.kind === record.kind)
       && (!filters.start || record.date.slice(0,10) >= filters.start) && (!filters.end || record.date.slice(0,10) <= filters.end)
+      && (!filters.currency || filters.currency === 'all' || filters.currency === record.currency)
       && (filters.status === 'all' || record.status === filters.status)
       && (filters.receipt === 'all' || (record.kind === 'expenses' && record.receipt === (filters.receipt === 'attached')))
   }).sort((a,b) => {

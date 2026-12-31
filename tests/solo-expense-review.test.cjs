@@ -51,6 +51,7 @@ async function host(page, initial, options = {}) {
         })
       },
     },
+    '@/contexts/AppStateContext': { useAppState: () => ({hasCapability:()=>true}) },
     '@/contexts/AuthContext': { useAuth: () => auth },
     'next/navigation': { useRouter: () => ({ replace: () => {} }), useSearchParams: () => new URLSearchParams() },
     'next/link': 'Link',

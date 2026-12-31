@@ -83,7 +83,7 @@ import {
   Receipt,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { format, parseISO, differenceInDays, isPast, isWithinInterval, addDays } from 'date-fns'
+import { format, parseISO, differenceInCalendarDays, startOfDay, isWithinInterval, addDays } from 'date-fns'
 import { useRouter } from 'next/navigation'
 
 // ─── Helpers ──────────────────────────────────────────────────
@@ -106,9 +106,9 @@ function getStatusVariant(status: TaxFilingStatus): 'default' | 'secondary' | 'o
 
 function getDueBadge(dueDate: string, status: TaxFilingStatus) {
   if (status === TaxFilingStatus.filed || status === TaxFilingStatus.accepted) return null
-  const days = differenceInDays(parseISO(dueDate), new Date())
+  const days = differenceInCalendarDays(parseISO(dueDate), new Date())
   if (days < 0) return { label: `${Math.abs(days)}d overdue`, variant: 'destructive' as const }
-  if (days <= 14) return { label: `${days}d left`, variant: 'secondary' as const }
+  if (days <= 14) return { label: days===0?'Due today':`${days}d left`, variant: 'secondary' as const }
   return null
 }
 
@@ -153,6 +153,8 @@ type TaxPacketRow = {
 interface QuarterInfo {
   label: string
   period: string
+  start: string
+  end: string
   dueDate: string
   filing?: TaxFiling
 }
@@ -194,7 +196,7 @@ function TaxWorkspace() {
     mounted.current = true
     return () => { mounted.current = false; loadVersion.current += 1 }
   }, [])
-  const [selectedYear,setSelectedYear]=useState(supportedTaxYear(CURRENT_YEAR)?CURRENT_YEAR:2026)
+  const [selectedYear,setSelectedYear]=useState(CURRENT_YEAR)
   const [reportCurrency,setReportCurrency]=useState('USD')
   const [basis,setBasis]=useState<IncomeBasis>('cash')
   useEffect(() => {
@@ -205,9 +207,9 @@ function TaxWorkspace() {
   const formatReportCurrency=(amount:number)=>new Intl.NumberFormat('en-US',{style:'currency',currency:reportCurrency}).format(amount)
 
   const accountType = user?.account_type || AccountType.personal
+  const showQuarters = accountType !== AccountType.personal && supportedTaxYear(selectedYear)
   const canEstimate = hasCapability(Capability.generateTaxEstimates) && accountType === AccountType.freelancer && reportCurrency === 'USD' && supportedTaxYear(selectedYear)
   const canExport = hasCapability(Capability.exportTaxDocuments)
-  const canTrackSalesTax = false // Deferred until backed by recorded collections and remittances.
 
   const [allFilings, setFilings] = useState<TaxFiling[]>([])
   const [allExpenses, setTaxExpenses] = useState<Expense[]>([])
@@ -315,16 +317,15 @@ function TaxWorkspace() {
         tax_period_start: formData.tax_period_start,
         tax_period_end: formData.tax_period_end,
         due_date: formData.due_date,
-        status: TaxFilingStatus.notStarted,
-        amount_due: formData.amount_due ? parseFloat(formData.amount_due) : undefined,
-        amount_paid: formData.amount_paid ? parseFloat(formData.amount_paid) : undefined,
-        notes: formData.notes || undefined,
+        amount_due: formData.amount_due ? parseFloat(formData.amount_due) : null,
+        amount_paid: formData.amount_paid ? parseFloat(formData.amount_paid) : null,
+        notes: formData.notes || null,
       }
       if (selectedFiling) {
-        await updateTaxFiling(selectedFiling.id, input)
+        await updateTaxFiling(selectedFiling.id, input, selectedFiling.updated_at)
         toast.success('Filing updated')
       } else {
-        await createTaxFiling({ ...input, user_id: user?.id!,
+        await createTaxFiling({ ...input, status: TaxFilingStatus.notStarted, user_id: user?.id!,
           organization_id: user?.account_type === AccountType.business ? user.organization_id ?? undefined : undefined })
         toast.success('Filing added')
       }
@@ -340,7 +341,7 @@ function TaxWorkspace() {
   const handleDelete = async () => {
     if (!selectedFiling) return
     try {
-      await deleteTaxFiling(selectedFiling.id)
+      await deleteTaxFiling(selectedFiling.id, selectedFiling.updated_at)
       toast.success('Filing deleted')
       setDeleteDialogOpen(false)
       loadData()
@@ -351,7 +352,7 @@ function TaxWorkspace() {
 
   const handleMarkFiled = async (filing: TaxFiling) => {
     try {
-      await markTaxFilingFiled(filing.id)
+      await markTaxFilingFiled(filing.id, filing.updated_at)
       toast.success('Marked as filed')
       loadData()
     } catch {
@@ -360,6 +361,7 @@ function TaxWorkspace() {
   }
 
   const handleSeedQuarterly = async () => {
+    if (!showQuarters) return
     if (!user) return
     setSeeding(true)
     try {
@@ -385,31 +387,33 @@ function TaxWorkspace() {
 
   // ─── Computed ────────────────────────────────────────────────
 
-  const quarters = getQuarters(selectedYear)
+  const quarters = showQuarters ? getQuarters(selectedYear) : []
   const quarterFilings = filings.filter(f => f.form_type === '1040-ES')
 
-  // Match filings to quarters by due date
+  // Prefer exact dates for legacy reminders and allow manual period matching.
   const quartersWithFilings = quarters.map(q => ({
     ...q,
-    filing: quarterFilings.find(f => f.due_date === q.dueDate),
+    filing: quarterFilings.find(f => f.due_date === q.dueDate)
+      ?? quarterFilings.find(f => f.tax_period_start === q.start && f.tax_period_end === q.end && !quarters.some(other=>other.dueDate===f.due_date)),
   }))
 
-  const hasQuarterlyFilings = quarterFilings.length > 0
+  const trackedQuarters = quartersWithFilings.filter(q => q.filing).length
+  const hasQuarterlyFilings = trackedQuarters === 4
 
   const overdueFiled = filings.filter(
-    f => isPast(parseISO(f.due_date)) && f.status !== TaxFilingStatus.filed && f.status !== TaxFilingStatus.accepted
+    f => differenceInCalendarDays(parseISO(f.due_date.slice(0,10)), new Date()) < 0 && f.status !== TaxFilingStatus.filed && f.status !== TaxFilingStatus.accepted
   )
   const dueThisMonth = filings.filter(
-    f => isWithinInterval(parseISO(f.due_date), { start: new Date(), end: addDays(new Date(), 30) }) &&
+    f => isWithinInterval(parseISO(f.due_date), { start: startOfDay(new Date()), end: addDays(new Date(), 30) }) &&
       f.status !== TaxFilingStatus.filed && f.status !== TaxFilingStatus.accepted
   )
 
   // Tax estimator
   const netIncome = (parseFloat(grossIncome) || 0) - (parseFloat(expenses) || 0)
-  const seTax = accountType !== AccountType.personal ? estimateSETax(netIncome * 0.9235,selectedYear) : 0
+  const seTax = canEstimate ? estimateSETax(netIncome * 0.9235,selectedYear) : 0
   const seDeduction = seTax / 2
   const adjustedIncome = netIncome - seDeduction
-  const federalTax = estimateFederalTax(adjustedIncome,selectedYear)
+  const federalTax = canEstimate ? estimateFederalTax(adjustedIncome,selectedYear) : 0
   const totalTax = federalTax + seTax
   const quarterlyPayment = totalTax / 4
   const hasEstimatorInputs = grossIncome.trim() !== '' && expenses.trim() !== ''
@@ -419,17 +423,17 @@ function TaxWorkspace() {
     return isWithinInterval(expenseDate, { start: addDays(new Date(), -45), end: new Date() })
   })
   const incomeRows=incomeRecords(taxInvoices,selectedYear,reportCurrency,basis)
-  const incomeInvoiceIds=new Set(incomeRows.map(row=>row.invoice_id))
-  const taxIncomeInvoices=taxInvoices.filter(invoice=>incomeInvoiceIds.has(invoice.id))
   const taxExpenseTotal=sumMoney(taxExpenses)
   const taxIncomeTotal=sumMoney(incomeRows)
-  const exportWarnings = [
+  const exportNotes = [
     'Expenses use their recorded expense date and have not been verified as deductible or paid. Review supporting documents.',
     `${basis === 'cash' ? 'Income includes unreversed payment events dated in this year; legacy paid flags without payment evidence are excluded.' : 'Income includes issued invoices dated in this year, whether or not paid.'} Currency: ${reportCurrency}.`,
+  ]
+  const exportWarnings = [
     ...(overdueFiled.length > 0 ? [`${overdueFiled.length} filing${overdueFiled.length === 1 ? '' : 's'} are overdue.`] : []),
     ...(uncategorizedTaxExpenses.length > 0 ? [`${uncategorizedTaxExpenses.length} expense${uncategorizedTaxExpenses.length === 1 ? '' : 's'} are missing categories.`] : []),
     ...(taxExpenses.length === 0 ? ['No expenses are included for this tax year.'] : []),
-    ...(accountType !== AccountType.personal && taxIncomeInvoices.length === 0 ? ['No income records match this year, currency, and basis.'] : []),
+    ...(accountType !== AccountType.personal && incomeRows.length === 0 ? ['No income records match this year, currency, and basis.'] : []),
   ]
   const taxPacketRows: TaxPacketRow[] = [
     ...taxExpenses.map((expense) => ({
@@ -458,22 +462,20 @@ function TaxWorkspace() {
   const taxReadinessItems: TaxReadinessItem[] = [
     {
       id: 'deadlines',
-      label: 'Deadlines are under control',
+      label: 'Tracked deadlines',
       detail: overdueFiled.length > 0
         ? `${overdueFiled.length} filing${overdueFiled.length === 1 ? '' : 's'} need attention before export.`
         : dueThisMonth.length > 0
           ? `${dueThisMonth.length} deadline${dueThisMonth.length === 1 ? '' : 's'} coming up in the next 30 days.`
           : 'No overdue or near-term filings are currently tracked.',
-      done: overdueFiled.length === 0 && dueThisMonth.length === 0,
-      badge: overdueFiled.length > 0 ? 'Action' : dueThisMonth.length > 0 ? 'Soon' : 'Ready',
-      tone: overdueFiled.length > 0 ? 'action' : dueThisMonth.length > 0 ? 'watch' : 'ready',
+      done: !!filings.length && overdueFiled.length === 0 && dueThisMonth.length === 0,
+      badge: !filings.length ? 'None tracked' : overdueFiled.length > 0 ? 'Action' : dueThisMonth.length > 0 ? 'Soon' : 'Ready',
+      tone: !filings.length ? 'watch' : overdueFiled.length > 0 ? 'action' : dueThisMonth.length > 0 ? 'watch' : 'ready',
     },
-    ...(accountType !== AccountType.personal ? [{
+    ...(showQuarters ? [{
       id: 'quarterly',
-      label: `${selectedYear} quarterly estimates are set up`,
-      detail: hasQuarterlyFilings
-        ? `${quarterFilings.length} estimated tax filing${quarterFilings.length === 1 ? '' : 's'} tracked for this year.`
-        : 'Add quarterly estimates so self-employed tax payments do not live in your head.',
+      label: `${selectedYear} quarterly filing coverage`,
+      detail: `${trackedQuarters} of 4 periods tracked. Adding quarters preserves existing filings.`,
       done: hasQuarterlyFilings,
       badge: hasQuarterlyFilings ? 'Ready' : 'Add quarters',
       tone: hasQuarterlyFilings ? 'ready' : 'action',
@@ -490,13 +492,11 @@ function TaxWorkspace() {
     } satisfies TaxReadinessItem] : []),
     ...(canExport ? [{
       id: 'export',
-      label: 'Tax packet is ready to review',
-      detail: filings.length > 0
-        ? 'Tracked filings can be reviewed before exporting tax records.'
-        : 'Add at least one filing or deadline before preparing an export packet.',
-      done: filings.length > 0 && overdueFiled.length === 0,
-      badge: filings.length > 0 ? 'Review' : 'Start',
-      tone: filings.length > 0 && overdueFiled.length === 0 ? 'ready' : 'watch',
+      label: 'Export checks',
+      detail: exportWarnings.length ? exportWarnings.join(' ') : 'No outstanding export flags for this selection.',
+      done: !exportWarnings.length,
+      badge: exportWarnings.length ? 'Review' : 'Ready',
+      tone: exportWarnings.length ? 'watch' : 'ready',
     } satisfies TaxReadinessItem] : []),
   ]
 
@@ -525,7 +525,7 @@ function TaxWorkspace() {
       badge: 'Review',
       tone: 'watch',
     } satisfies TaxPrepReminder] : []),
-    ...(accountType !== AccountType.personal && taxIncomeInvoices.length === 0 ? [{
+    ...(accountType !== AccountType.personal && incomeRows.length === 0 ? [{
       id: 'missing-income',
       title: 'No invoice income is ready for tax prep',
       detail: 'Review issued invoices and recorded payments for the selected year, currency, and income basis.',
@@ -585,14 +585,15 @@ function TaxWorkspace() {
       </div>
 
       <div className="flex flex-wrap items-end gap-4 rounded-lg border p-4">
-        <div><Label htmlFor="report-year">Tax year</Label><select id="report-year" className="block rounded border bg-background p-2" value={selectedYear} onChange={event=>setSelectedYear(Number(event.target.value))}>{[2026,2025].map(year=><option key={year}>{year}</option>)}</select></div>
+        {!supportedTaxYear(selectedYear) && <p role="status" className="w-full">Records only for {selectedYear}. Estimates and automatic deadlines are awaiting review.</p>}
+        <div><Label htmlFor="report-year">Tax year</Label><select id="report-year" className="block rounded border bg-background p-2" value={selectedYear} onChange={event=>setSelectedYear(Number(event.target.value))}>{Array.from({length:101},(_,i)=>2100-i).map(year=><option key={year}>{year}</option>)}</select></div>
         <div><Label htmlFor="report-currency">Currency</Label><select id="report-currency" className="block rounded border bg-background p-2" value={reportCurrency} onChange={event=>setReportCurrency(event.target.value)}>{['USD','EUR','GBP','CAD','AUD'].map(code=><option key={code}>{code}</option>)}</select></div>
         <div><Label htmlFor="report-basis">Income basis</Label><select id="report-basis" className="block rounded border bg-background p-2" value={basis} onChange={event=>setBasis(event.target.value as IncomeBasis)}><option value="cash">Cash received</option><option value="accrual">Accrual: issued invoices</option></select></div>
-        <p className="w-full text-sm text-muted-foreground">Tax figures use calendar years; Workspace reports also supports your saved fiscal period. Currencies are reported separately without conversion. Filing amounts and U.S. estimates are USD. <a className="underline" href={taxSources.irs} target="_blank" rel="noreferrer">IRS rates</a> · <a className="underline" href={taxSources.ssa} target="_blank" rel="noreferrer">SSA limits</a> · <a className="underline" href={taxSources.deadlines} target="_blank" rel="noreferrer">Federal deadlines</a>. Disaster relief and other exceptions may change deadlines.</p>
+        <p className="w-full text-sm text-muted-foreground">Tax figures use calendar years; Workspace reports also support your saved fiscal period. Currencies are reported separately without conversion. Filing amounts and U.S. estimates are USD. <a className="underline" href={taxSources.irs} target="_blank" rel="noreferrer">IRS rates</a> · <a className="underline" href={taxSources.ssa} target="_blank" rel="noreferrer">SSA limits</a> · <a className="underline" href={taxSources.deadlines} target="_blank" rel="noreferrer">Federal deadlines</a>. Disaster relief and other exceptions may change deadlines.</p>
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="record-summary grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium">Total Filings</CardTitle>
@@ -630,11 +631,10 @@ function TaxWorkspace() {
             <div className="text-2xl font-bold">
               {formatCurrency(
                 filings
-                  .filter(f => f.status !== TaxFilingStatus.filed && f.status !== TaxFilingStatus.accepted)
-                  .reduce((s, f) => s + (f.amount_due || 0), 0)
+                  .reduce((s, f) => s + Math.max(0, (f.amount_due ?? 0) - (f.amount_paid ?? 0)), 0)
               )}
             </div>
-            <p className="text-xs text-muted-foreground">unfiled</p>
+            <p className="text-xs text-muted-foreground">remaining after recorded payments</p>
           </CardContent>
         </Card>
       </div>
@@ -759,7 +759,7 @@ function TaxWorkspace() {
               </div>
               <div className="rounded-lg border bg-muted/30 p-3">
                 <p className="text-xs text-muted-foreground">Income records</p>
-                <p className="text-xl font-semibold">{taxIncomeInvoices.length}</p>
+                <p className="text-xl font-semibold">{incomeRows.length}</p>
                 <p className="text-xs text-muted-foreground">{formatReportCurrency(taxIncomeTotal)}</p>
               </div>
               <div className="rounded-lg border bg-muted/30 p-3">
@@ -769,7 +769,7 @@ function TaxWorkspace() {
               </div>
               <div className="rounded-lg border bg-muted/30 p-3">
                 <p className="text-xs text-muted-foreground">Readiness</p>
-                <p className="text-xl font-semibold">{exportWarnings.length === 0 ? 'Ready' : `${exportWarnings.length} flags`}</p>
+                <p className="text-xl font-semibold">{exportWarnings.length === 0 ? 'Ready' : `${exportWarnings.length} flag${exportWarnings.length===1?'':'s'}`}</p>
                 <p className="text-xs text-muted-foreground">review before filing</p>
               </div>
             </div>
@@ -778,10 +778,10 @@ function TaxWorkspace() {
       )}
 
       {/* Main Tabs */}
-      <Tabs defaultValue={accountType === AccountType.personal ? 'filings' : 'quarterly'}>
+      <Tabs key={`${selectedYear}-${reportCurrency}`} defaultValue={showQuarters ? 'quarterly' : 'filings'}>
         <TabsList className="flex-wrap h-auto gap-1">
           <TabsTrigger value="workspace">Workspace reports</TabsTrigger>
-          {accountType !== AccountType.personal && (
+          {showQuarters && (
             <TabsTrigger value="quarterly" className="gap-2">
               <CalendarClock className="w-4 h-4" />
               Quarterly Estimates
@@ -797,18 +797,12 @@ function TaxWorkspace() {
               Tax Estimator
             </TabsTrigger>
           )}
-          {canTrackSalesTax && (
-            <TabsTrigger value="salestax" className="gap-2">
-              <Receipt className="w-4 h-4" />
-              Sales Tax
-            </TabsTrigger>
-          )}
         </TabsList>
 
         <TabsContent value="workspace" className="mt-4"><WorkspacePeriodReport invoices={taxInvoices} expenses={allExpenses} currency={reportCurrency} basis={basis} canExport={canExport} /></TabsContent>
 
         {/* ── Quarterly Estimates ── */}
-        {accountType !== AccountType.personal && (
+        {showQuarters && (
           <TabsContent value="quarterly" className="mt-4 space-y-4">
             <div className="flex justify-between items-center">
               <div>
@@ -827,8 +821,8 @@ function TaxWorkspace() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
               {quartersWithFilings.map((quarter) => {
-                const isPastDue = !!quarter.filing && isPast(parseISO(quarter.dueDate))
-                const daysLeft = differenceInDays(parseISO(quarter.dueDate), new Date())
+                const isPastDue = !!quarter.filing && differenceInCalendarDays(parseISO(quarter.dueDate), new Date()) < 0
+                const daysLeft = differenceInCalendarDays(parseISO(quarter.dueDate), new Date())
                 const isFiled = quarter.filing?.status === TaxFilingStatus.filed || quarter.filing?.status === TaxFilingStatus.accepted
                 const isUrgent = !!quarter.filing && daysLeft >= 0 && daysLeft <= 14
 
@@ -862,13 +856,13 @@ function TaxWorkspace() {
                           </span>
                         </div>
                       )}
-                      {quarter.filing?.amount_due && (
+                      {quarter.filing?.amount_due != null && (
                         <div className="flex justify-between text-sm">
                           <span className="text-muted-foreground">Amount due</span>
                           <span className="font-medium">{formatCurrency(quarter.filing.amount_due)}</span>
                         </div>
                       )}
-                      {quarter.filing?.amount_paid && (
+                      {quarter.filing?.amount_paid != null && (
                         <div className="flex justify-between text-sm">
                           <span className="text-muted-foreground">Amount paid</span>
                           <span className="font-medium text-green-600">{formatCurrency(quarter.filing.amount_paid)}</span>
@@ -885,13 +879,13 @@ function TaxWorkspace() {
                                 onClick={() => handleMarkFiled(quarter.filing!)}
                               >
                                 <CheckCircle className="w-3 h-3" />
-                                Mark Paid
+                                Mark filed
                               </Button>
                             )}
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => openEdit(quarter.filing!)}
+                              aria-label={`Edit ${quarter.label} filing`} onClick={() => openEdit(quarter.filing!)}
                             >
                               <Pencil className="w-3 h-3" />
                             </Button>
@@ -905,8 +899,8 @@ function TaxWorkspace() {
                               setFormData({
                                 name: `${quarter.label} ${selectedYear} Estimated Tax`,
                                 form_type: '1040-ES',
-                                tax_period_start: taxQuarters(selectedYear).find(q=>q.label===quarter.label)?.start || '',
-                                tax_period_end: '',
+                                tax_period_start: quarter.start,
+                                tax_period_end: quarter.end,
                                 due_date: quarter.dueDate,
                                 amount_due: '',
                                 amount_paid: '',
@@ -917,7 +911,7 @@ function TaxWorkspace() {
                             }}
                           >
                             <Plus className="w-3 h-3" />
-                            Add Payment
+                            Add filing
                           </Button>
                         )}
                       </div>
@@ -927,45 +921,6 @@ function TaxWorkspace() {
               })}
             </div>
 
-            {/* 1099 Info (Freelancer) */}
-            {accountType === AccountType.freelancer && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base flex items-center gap-2">
-                    <FileText className="w-4 h-4" />
-                    1099 Information
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-lg bg-blue-50 dark:bg-blue-950 border border-blue-100 dark:border-blue-900">
-                      <h4 className="font-medium text-sm mb-1">Receiving 1099s</h4>
-                      <p className="text-xs text-muted-foreground">
-                        Clients who pay you $600+ in a year must send you a 1099-NEC by January 31. You owe tax on this income even without a 1099.
-                      </p>
-                    </div>
-                    <div className="p-4 rounded-lg bg-green-50 dark:bg-green-950 border border-green-100 dark:border-green-900">
-                      <h4 className="font-medium text-sm mb-1">Safe Harbor Rule</h4>
-                      <p className="text-xs text-muted-foreground">
-                        To avoid underpayment penalties, pay 100% of last year's tax liability or 90% of this year's estimated tax — whichever is smaller.
-                      </p>
-                    </div>
-                    <div className="p-4 rounded-lg bg-purple-50 dark:bg-purple-950 border border-purple-100 dark:border-purple-900">
-                      <h4 className="font-medium text-sm mb-1">Self-Employment Tax</h4>
-                      <p className="text-xs text-muted-foreground">
-                        You pay both the employee (7.65%) and employer (7.65%) share — 15.3% total on net earnings. You can deduct half of SE tax from gross income.
-                      </p>
-                    </div>
-                    <div className="p-4 rounded-lg bg-orange-50 dark:bg-orange-950 border border-orange-100 dark:border-orange-900">
-                      <h4 className="font-medium text-sm mb-1">Deductible Expenses</h4>
-                      <p className="text-xs text-muted-foreground">
-                        Home office, equipment, software, health insurance premiums, retirement contributions (SEP-IRA up to 25% of net), and business travel all reduce taxable income.
-                      </p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
           </TabsContent>
         )}
 
@@ -992,7 +947,7 @@ function TaxWorkspace() {
                 <p className="text-muted-foreground">No filings tracked yet</p>
                 <p className="text-sm text-muted-foreground mb-4">Add tax deadlines to stay on top of your obligations</p>
                 <div className="flex justify-center gap-2">
-                  {accountType !== AccountType.personal && (
+                  {showQuarters && (
                     <Button variant="outline" onClick={handleSeedQuarterly} disabled={seeding} className="gap-2">
                       {seeding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
                       Add {selectedYear} Quarters
@@ -1008,7 +963,7 @@ function TaxWorkspace() {
           ) : (
             <Card>
               <CardContent className="pt-6">
-                <Table>
+                <Table className="mobile-records">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Filing</TableHead>
@@ -1026,16 +981,16 @@ function TaxWorkspace() {
                       const dueBadge = getDueBadge(filing.due_date, filing.status)
                       return (
                         <TableRow key={filing.id}>
-                          <TableCell className="font-medium">{filing.name}</TableCell>
-                          <TableCell>
+                          <TableCell data-label="Filing" className="font-medium">{filing.name}</TableCell>
+                          <TableCell data-label="Form">
                             <Badge variant="outline" className="font-mono text-xs">{filing.form_type}</Badge>
                           </TableCell>
-                          <TableCell className="text-sm text-muted-foreground">
+                          <TableCell data-label="Period" className="text-sm text-muted-foreground">
                             {filing.tax_period_start && filing.tax_period_end
                               ? `${format(parseISO(filing.tax_period_start), 'MMM d')} – ${displayDate(filing.tax_period_end)}`
                               : '—'}
                           </TableCell>
-                          <TableCell>
+                          <TableCell data-label="Due Date">
                             <div className="flex flex-col">
                               <span>{displayDate(filing.due_date)}</span>
                               {dueBadge && (
@@ -1045,20 +1000,20 @@ function TaxWorkspace() {
                               )}
                             </div>
                           </TableCell>
-                          <TableCell className="text-right">
-                            {filing.amount_due ? formatCurrency(filing.amount_due) : '—'}
+                          <TableCell data-label="Amount Due" className="text-right">
+                            {filing.amount_due != null ? formatCurrency(filing.amount_due) : '—'}
                           </TableCell>
-                          <TableCell className="text-right">
-                            {filing.amount_paid
+                          <TableCell data-label="Amount Paid" className="text-right">
+                            {filing.amount_paid != null
                               ? <span className="text-green-600">{formatCurrency(filing.amount_paid)}</span>
                               : '—'}
                           </TableCell>
-                          <TableCell>
+                          <TableCell data-label="Status">
                             <Badge variant={getStatusVariant(filing.status)}>
                               {taxFilingStatusLabels[filing.status]}
                             </Badge>
                           </TableCell>
-                          <TableCell className="text-right">
+                          <TableCell data-label="Actions" className="text-right">
                             {filing.status !== TaxFilingStatus.filed && filing.status !== TaxFilingStatus.accepted && (
                               <Button
                                 variant="ghost"
@@ -1190,41 +1145,6 @@ function TaxWorkspace() {
           </TabsContent>
         )}
 
-        {/* ── Sales Tax (Business) ── */}
-        {canTrackSalesTax && (
-          <TabsContent value="salestax" className="mt-4">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Sales Tax Tracking</CardTitle>
-                <p className="text-sm text-muted-foreground">Track sales tax collected and remitted by state</p>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                  <div className="p-4 rounded-lg bg-muted/50 space-y-1">
-                    <p className="text-xs text-muted-foreground uppercase tracking-wide">Collected YTD</p>
-                    <p className="text-2xl font-bold">{formatCurrency(0)}</p>
-                    <p className="text-xs text-muted-foreground">from invoices</p>
-                  </div>
-                  <div className="p-4 rounded-lg bg-muted/50 space-y-1">
-                    <p className="text-xs text-muted-foreground uppercase tracking-wide">Remitted YTD</p>
-                    <p className="text-2xl font-bold text-green-600">{formatCurrency(0)}</p>
-                    <p className="text-xs text-muted-foreground">paid to states</p>
-                  </div>
-                  <div className="p-4 rounded-lg bg-muted/50 space-y-1">
-                    <p className="text-xs text-muted-foreground uppercase tracking-wide">Outstanding</p>
-                    <p className="text-2xl font-bold text-orange-600">{formatCurrency(0)}</p>
-                    <p className="text-xs text-muted-foreground">to be remitted</p>
-                  </div>
-                </div>
-                <div className="text-center py-8 text-muted-foreground">
-                  <Receipt className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                  <p className="text-sm">Sales tax tracking pulls from your invoices.</p>
-                  <p className="text-xs mt-1">Add tax rates to invoices to start tracking collected sales tax.</p>
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
-        )}
       </Tabs>
 
       {/* ── Create/Edit Dialog ── */}
@@ -1242,7 +1162,7 @@ function TaxWorkspace() {
                   id="name"
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  placeholder="e.g. Q1 2026 Estimated Tax"
+                  placeholder={`e.g. Q1 ${selectedYear} Estimated Tax`}
                   required
                 />
               </div>
@@ -1378,13 +1298,14 @@ function TaxWorkspace() {
               <p className="text-sm font-medium">Included records</p>
               <div className="mt-3 grid grid-cols-1 gap-2 text-sm text-muted-foreground sm:grid-cols-3">
                 <p>{taxExpenses.length} expenses</p>
-                <p>{taxIncomeInvoices.length} income invoices</p>
+                <p>{incomeRows.length} income rows</p>
                 <p>{filings.length} filing deadlines</p>
               </div>
             </div>
 
             <div className="space-y-2">
               <p className="text-sm font-medium">Review flags</p>
+              {exportNotes.map(note => <p key={note}>{note}</p>)}
               {exportWarnings.length > 0 ? (
                 <div className="space-y-2">
                   {exportWarnings.map((warning) => (

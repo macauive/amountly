@@ -1,5 +1,6 @@
 'use client'
 
+import { useCreateIntent } from '@/components/useCreateIntent'
 import { useState, useEffect, useRef } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { getTimeEntries, createTimeEntry, updateTimeEntry, deleteTimeEntry } from '@/services/time-entries.service'
@@ -142,6 +143,7 @@ export default function TimeEntriesPage() {
     setSmartTimeSummary(null)
     setDialogOpen(true)
   }
+  useCreateIntent(!loading && !error && !dialogOpen, openCreateDialog)
 
   const openEditDialog = (entry: TimeEntry) => {
     setSelectedEntry(entry)
@@ -290,7 +292,7 @@ export default function TimeEntriesPage() {
       {billingOpen && <TimeBillingDialog entries={entries} projects={projects} business={user?.account_type === 'business'} onClose={() => setBillingOpen(false)} />}
 
       {/* Summary Card */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="record-summary grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium">Total Entries</CardTitle>
@@ -339,7 +341,7 @@ export default function TimeEntriesPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <Table>
+            <Table className="mobile-records">
               <TableHeader>
                 <TableRow>
                   <TableHead>Date</TableHead>
@@ -353,22 +355,22 @@ export default function TimeEntriesPage() {
               <TableBody>
                 {entries.map((entry) => (
                   <TableRow key={entry.id}>
-                    <TableCell>
-                      {formatDateOnly(entry.start_at)}
+                    <TableCell data-label="Date">
+                      {new Intl.DateTimeFormat('en-US',{timeZone:week.timeZone,dateStyle:'medium'}).format(new Date(entry.start_at))}
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Project">
                       {entry.project?.name || '-'}
                     </TableCell>
-                    <TableCell>{formatDuration(entry.duration_minutes)}</TableCell>
-                    <TableCell className="max-w-xs truncate">
+                    <TableCell data-label="Duration">{formatDuration(entry.duration_minutes)}</TableCell>
+                    <TableCell data-label="Notes" className="max-w-xs truncate">
                       {entry.notes || '-'}
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Status">
                       <Badge variant={getStatusVariant(entry.status)}>
                         {isTimeReserved(entry) ? 'Reserved / invoiced' : timeEntryStatusLabels[entry.status]}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell data-label="Actions" className="text-right">
                       <Button
                         variant="ghost"
                         size="icon"

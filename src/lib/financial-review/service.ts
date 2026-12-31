@@ -20,7 +20,16 @@ export async function readActor(client: ReviewClient): Promise<Actor> {
   return actor.data
 }
 
-export async function loadReviewSnapshot(client: ReviewClient, actorInput: Actor, periodInput: Period): Promise<Snapshot> {
+type Domain = 'all' | 'invoices' | 'bills' | 'expenses'
+export async function loadReviewSnapshot(client: ReviewClient, actor: Actor, period: Period, domain: Domain = 'all'): Promise<Snapshot> {
+  const first = await readSnapshot(client,actor,period,domain)
+  const second = await readSnapshot(client,actor,period,domain)
+  if (JSON.stringify(first) !== JSON.stringify(second)) throw new ReviewError(503)
+  return first
+}
+
+async function readSnapshot(client: ReviewClient, actorInput: Actor, periodInput: Period, domain: Domain): Promise<Snapshot> {
+  const include = (name: Domain) => domain === 'all' || domain === name
   const actor = actorSchema.parse(actorInput), period = periodSchema.parse(periodInput)
   const can = (capability: Capability) => hasCapability(actor.account_type, actor.role, capability)
   async function pages(build: (offset: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<Record<string, unknown>[]> {
@@ -34,11 +43,14 @@ export async function loadReviewSnapshot(client: ReviewClient, actorInput: Actor
     }
     throw new ReviewError(413)
   }
-  let invoiceQuery = client.from('invoices').select('id,user_id,organization_id,invoice_number,total,currency,issue_date,due_date,status')
-    .eq('currency', period.currency).in('status', ['SENT', 'OVERDUE'])
-  invoiceQuery = actor.account_type === 'business' ? invoiceQuery.eq('organization_id', actor.organization_id).is('user_id', null)
-    : invoiceQuery.eq('user_id', actor.id).is('organization_id', null)
-  const invoices = can(Capability.viewInvoices) ? await pages(offset => invoiceQuery.order('id').range(offset, offset + 199)) : []
+  const invoices: Record<string, unknown>[] = []
+  if (include('invoices') && can(Capability.viewInvoices)) {
+    let invoiceQuery = client.from('invoices').select('id,user_id,organization_id,invoice_number,total,currency,issue_date,due_date,status')
+      .eq('currency', period.currency).in('status', ['SENT', 'OVERDUE'])
+    invoiceQuery = actor.account_type === 'business' ? invoiceQuery.eq('organization_id', actor.organization_id).is('user_id', null)
+      : invoiceQuery.eq('user_id', actor.id).is('organization_id', null)
+    invoices.push(...await pages(offset => invoiceQuery.order('id').range(offset, offset + 199)))
+  }
   const payments: Record<string, unknown>[] = []
   // Payment rows are bounded independently, and RLS checks their invoice parent.
   for (let offset = 0; offset < invoices.length; offset += 100) {
@@ -46,10 +58,10 @@ export async function loadReviewSnapshot(client: ReviewClient, actorInput: Actor
     if (payments.length > 2000) throw new ReviewError(413)
   }
   let bills: Record<string, unknown>[] = []
-  if (actor.account_type === 'personal' && can(Capability.viewBills)) bills = (await pages(offset => client.from('bills')
+  if (include('bills') && actor.account_type === 'personal' && can(Capability.viewBills)) bills = (await pages(offset => client.from('bills')
     .select('id,user_id,name,amount,currency,due_date,status').eq('user_id', actor.id).eq('currency', period.currency).in('status', ['upcoming', 'due', 'overdue']).order('id').range(offset, offset + 199)))
     .map(b => ({ ...b, organization_id: null, kind: 'bills' }))
-  if (can(Capability.viewAccountsPayable)) {
+  if (include('bills') && can(Capability.viewAccountsPayable)) {
     let query = client.from('vendor_bills').select('id,user_id,organization_id,bill_number,total,currency,due_date,status').eq('currency', period.currency).in('status', ['upcoming', 'due', 'overdue'])
     query = actor.account_type === 'business' ? query.eq('organization_id', actor.organization_id) : query.eq('user_id', actor.id).is('organization_id', null)
     bills = (await pages(offset => query.order('id').range(offset, offset + 199))).map(b => ({ ...b, name: b.bill_number, amount: b.total, kind: 'vendor_bills' }))
@@ -57,7 +69,7 @@ export async function loadReviewSnapshot(client: ReviewClient, actorInput: Actor
   // Expenses have a user_id, not an organization_id. Resolve the permitted
   // owners through RLS-protected profiles before reading bounded owner batches.
   let expenseOwners = [actor.id]
-  if (actor.account_type === 'business' && can(Capability.viewTeamExpenses)) {
+  if (include('expenses') && actor.account_type === 'business' && can(Capability.viewTeamExpenses)) {
     const profiles = await pages(offset => client.from('users').select('id,organization_id')
       .eq('organization_id', actor.organization_id).order('id').range(offset, offset + 199))
     expenseOwners = profiles.map(input => {
@@ -67,12 +79,12 @@ export async function loadReviewSnapshot(client: ReviewClient, actorInput: Actor
     })
   }
   const expenses: Record<string, unknown>[] = []
-  if (can(Capability.viewOwnExpenses)) for (let offset = 0; offset < expenseOwners.length; offset += 100) {
+  if (include('expenses') && can(Capability.viewOwnExpenses)) for (let offset = 0; offset < expenseOwners.length; offset += 100) {
     const owners = expenseOwners.slice(offset, offset + 100)
     const batch = await pages(page => client.from('expenses')
       .select('id,user_id,description,amount,currency,expense_date,category,status,receipt_path,receipt_url,archived_at')
       .in('user_id', owners).eq('currency', period.currency).is('archived_at', null).neq('status', 'REJECTED')
-      .gte('expense_date', `${addDays(period.start, -90)}T00:00:00Z`).lt('expense_date', `${addDays(period.end, 1)}T00:00:00Z`).order('id').range(page, page + 199))
+      .gte('expense_date', `${domain === 'expenses' ? period.start : addDays(period.start, -90)}T00:00:00Z`).lt('expense_date', `${addDays(period.end, 1)}T00:00:00Z`).order('id').range(page, page + 199))
     for (const row of batch) {
       if (typeof row.user_id !== 'string' || !owners.includes(row.user_id)) throw new ReviewError(403)
       expenses.push({ ...row, organization_id: actor.account_type === 'business' ? actor.organization_id : null })
@@ -91,9 +103,9 @@ export async function loadReviewSnapshot(client: ReviewClient, actorInput: Actor
   if (snapshot.payments.some(p => !ids.has(p.invoice_id))) throw new ReviewError(403)
   return snapshot
 }
-export async function reviewForClient(client: ReviewClient, period: Period, asOf: string) {
+export async function reviewForClient(client: ReviewClient, period: Period, asOf: string, domain: Domain = 'all') {
   const actor = await readActor(client)
-  return calculateReview(await loadReviewSnapshot(client, actor, period), period, asOf)
+  return calculateReview(await loadReviewSnapshot(client, actor, period, domain), period, asOf)
 }
 export function safeReviewFailure(error: unknown) {
   if (error instanceof ReviewError) return { status: error.status, message: error.message }

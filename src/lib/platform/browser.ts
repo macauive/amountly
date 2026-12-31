@@ -1,5 +1,5 @@
 import { PostgrestClient } from '@supabase/postgrest-js'
-import type { Session, SupabaseClient, User } from '@supabase/supabase-js'
+import type { Session, User } from '@supabase/supabase-js'
 
 // Compatibility at the service boundary keeps existing typed PostgREST queries.
 // Render sessions use HttpOnly cookies; the access_token field is never populated.
@@ -23,7 +23,7 @@ async function readSession() {
   const result = await authCall('get-session')
   return { data: { session: sessionFrom(result.data) }, error: result.error }
 }
-export function createRenderBrowserClient(): SupabaseClient {
+export function createRenderBrowserClient() {
   // The client owns its listeners and transport. Only a change marker crosses
   // tabs; every receiving tab independently revalidates its HttpOnly session.
   const listeners = new Set<Listener>()
@@ -124,7 +124,7 @@ export function createRenderBrowserClient(): SupabaseClient {
     createSignedUrl: async (path: string) => ({ data: { signedUrl: `/api/receipts/${path}` }, error: null }),
   }) }
   // This adapter implements only the auth/storage calls used by Amountly.
-  return Object.assign(rest, { auth, storage }) as unknown as SupabaseClient
+  return Object.assign(rest, { auth, storage })
 }
 
 export const changeRenderPassword = (currentPassword: string, newPassword: string) => authCall('change-password', { currentPassword, newPassword, revokeOtherSessions: true })

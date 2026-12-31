@@ -240,7 +240,7 @@ export default function ProjectsPage() {
                   <div className="flex gap-1">
                     <Button
                       variant="ghost"
-                      size="icon"
+                      size="icon" aria-label="Edit project"
                       className="h-8 w-8"
                       onClick={() => openEditDialog(project)}
                     >
@@ -248,7 +248,7 @@ export default function ProjectsPage() {
                     </Button>
                     <Button
                       variant="ghost"
-                      size="icon"
+                      size="icon" aria-label="Archive project"
                       className="h-8 w-8"
                       onClick={() => {
                         setSelectedProject(project)

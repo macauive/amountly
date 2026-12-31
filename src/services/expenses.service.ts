@@ -91,7 +91,8 @@ export async function archiveExpense(id: string, expectedUpdatedAt: string): Pro
   if (error) throw recordError(error.code)
 }
 
-// Upload receipt
+// Retain an idempotency key only while the selected File is live.
+const uploadIds = new WeakMap<File,string>()
 export async function uploadReceipt(file: File, capture?: { id: string; revision: number }): Promise<string> {
   const supabase = getSupabaseClient()
   const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
@@ -106,7 +107,9 @@ export async function uploadReceipt(file: File, capture?: { id: string; revision
   }
 
   if (usesRenderBackend) {
-    const headers: Record<string,string> = { 'Content-Type': file.type }
+    const id = uploadIds.get(file) ?? crypto.randomUUID()
+    uploadIds.set(file,id)
+    const headers: Record<string,string> = { 'Content-Type': file.type, 'x-upload-id':id }
     if (capture && capture.revision > 0) { headers['x-capture-id'] = capture.id; headers['x-capture-revision'] = String(capture.revision) }
     const response = await fetch('/api/receipts/upload', { method: 'PUT', headers, body: file })
     if (!response.ok) throw new Error(response.status === 413 ? 'Receipt storage is full. Contact support before uploading more files.' : response.status === 409 ? 'This capture changed. Reopen it before saving.' : 'Could not upload the receipt. Try again.')

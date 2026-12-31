@@ -186,7 +186,7 @@ export interface Invoice {
   amount_paid?: number
   balance_due?: number
   workflow_version?: number
-  issued_snapshot?: { client?: Partial<Client> }
+  issued_snapshot?: { client?: Partial<Client>; sender?: { name:string; email?:string } }
   time_links?: { time_entry_id: string; released_at?: string | null }[]
 }
 
@@ -532,9 +532,9 @@ export interface TaxFiling {
   due_date: string
   filed_date?: string
   status: TaxFilingStatus
-  amount_due?: number
-  amount_paid?: number
-  notes?: string
+  amount_due?: number | null
+  amount_paid?: number | null
+  notes?: string | null
   created_at: string
   updated_at: string
 }
@@ -578,7 +578,9 @@ export type CreateInvoiceLineItemInput = Pick<InvoiceLineItem, 'invoice_id' | 'd
 export type UpdateInvoiceLineItemInput = Partial<CreateInvoiceLineItemInput>
 
 export type CreateExpenseInput = Omit<Expense, 'id' | 'created_at' | 'updated_at' | 'reviewed_at' | 'archived_at' | 'project' | 'task' | 'user'>
-export type UpdateExpenseInput = Partial<CreateExpenseInput>
+type ClearableExpenseFields = 'merchant' | 'description' | 'project_id' | 'notes'
+export type UpdateExpenseInput = Partial<Omit<CreateExpenseInput, ClearableExpenseFields>> &
+  { [K in ClearableExpenseFields]?: CreateExpenseInput[K] | null }
 
 export type CreateBillInput = Omit<Bill, 'id' | 'created_at' | 'updated_at'>
 export type UpdateBillInput = Partial<CreateBillInput>

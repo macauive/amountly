@@ -12,7 +12,7 @@ import type { User, Organization } from '@/types/models'
 // implemented but are intentionally hidden from primary navigation for now.
 
 // Tab definitions matching iOS app
-export type TabId = 'home' | 'contacts' | 'review' | 'time' | 'invoices' | 'bills' | 'expenses' | 'projects' | 'clients' | 'accounting' | 'tax' | 'payroll' | 'inventory' | 'team' | 'settings'
+export type TabId = 'home' | 'reports' | 'financial-review' | 'contacts' | 'review' | 'time' | 'invoices' | 'bills' | 'expenses' | 'projects' | 'clients' | 'accounting' | 'tax' | 'payroll' | 'inventory' | 'team' | 'settings'
 
 export interface Tab {
   id: TabId
@@ -75,6 +75,8 @@ const allTabs: Tab[] = [
     path: '/accounting',
     requiredCapabilities: [Capability.manageChartOfAccounts, Capability.recordJournalEntries],
   },
+  {id:'financial-review',label:'Financial review',icon:'BookOpen',path:'/financial-review',requiredCapabilities:[Capability.viewOwnExpenses]},
+  {id:'reports',label:'Reports & exports',icon:'FileText',path:'/reports',requiredCapabilities:[Capability.exportTaxDocuments]},
   {
     id: 'tax',
     label: 'Tax Prep',

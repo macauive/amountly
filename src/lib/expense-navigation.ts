@@ -13,7 +13,7 @@ export function expenseHref(id: string, returnTo?: string) {
 export function expenseNavigation(params: URLSearchParams) {
   const expense = params.get('expense'), action = params.get('action'), status = params.get('status'), capture = params.get('capture')
   const invalid = ['expense', 'action', 'status', 'capture', 'q', 'start', 'end', 'category', 'review', 'returnTo'].some(key => params.getAll(key).length > 1)
-    || (expense !== null && !uuid.test(expense)) || (action !== null && action !== 'upload-receipt')
+    || (expense !== null && !uuid.test(expense)) || (action !== null && action !== 'upload-receipt' && action !== 'new')
     || [expense,action,capture].filter(value=>value!==null).length > 1
     || (capture !== null && !uuid.test(capture))
     || (params.has('q') && params.get('q')!.length > 100)
@@ -26,7 +26,7 @@ export function expenseNavigation(params: URLSearchParams) {
     captureId: !invalid && capture ? capture.toLowerCase() : null,
     filters: { query: params.get('q') ?? '', start: params.get('start') ?? '', end: params.get('end') ?? '', category: params.get('category') ?? 'all', review: params.get('review') ?? 'all' },
     returnTo: safeReturnHref(params.get('returnTo'), '/expenses'),
-    uploadReceipt: !invalid && action === 'upload-receipt', status: !invalid && status ? status : 'all' }
+    create: !invalid && action === 'new', uploadReceipt: !invalid && action === 'upload-receipt', status: !invalid && status ? status : 'all' }
 }
 
 export type ExpenseListFilters = { query: string; start: string; end: string; category: string; status: string; review?: string }

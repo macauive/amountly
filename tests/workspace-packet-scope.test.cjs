@@ -36,7 +36,7 @@ function harness(data = {}) {
 test('scoped cash report uses only the owner, selected dates and currency and excludes rejected/archived expenses', async () => {
   const h = harness()
   const report = await h.run()
-  assert.deepEqual(h.calls.map(call => call.table), ['invoice_payments', 'expenses'])
+  assert.deepEqual(h.calls.map(call => call.table), ['invoice_payments', 'expenses', 'invoice_payments', 'expenses'])
   for (const call of h.calls) {
     const field = call.table === 'invoice_payments' ? 'paid_on' : 'expense_date'
     const ownerField = call.table === 'invoice_payments' ? 'invoice.user_id' : 'user_id'
@@ -62,7 +62,7 @@ test('scoped cash report uses only the owner, selected dates and currency and ex
 test('scoped accrual report filters issued invoices by owner and selected period without reading payments', async () => {
   const h = harness()
   const report = await h.run({ basis: 'accrual' })
-  assert.deepEqual(h.calls.map(call => call.table), ['invoices', 'expenses'])
+  assert.deepEqual(h.calls.map(call => call.table), ['invoices', 'expenses', 'invoices', 'expenses'])
   const call = h.calls[0]
   assert.ok(call.fields.includes('user_id'))
   assert.ok(call.filters.some(filter => filter[0] === 'eq' && filter[1] === 'user_id' && filter[2] === ownerId))
@@ -110,4 +110,11 @@ test('scoped report normalizes valid timestamps but rejects missing evidence and
   const invalidOwner = harness()
   await assert.rejects(invalidOwner.run({}, { ownerId: 'not-a-uuid' }))
   assert.equal(invalidOwner.calls.length, 0)
+})
+
+test('an empty category remains exportable but a changing report is rejected', async () => {
+  const report = await harness({expenses:[{...expense,category:null}]}).run()
+  assert.equal(report.expenses[0].category,'Uncategorized')
+  let version = 0
+  await assert.rejects(harness({expenses:()=>[{...expense,amount:++version}]}).run(),/changed/)
 })

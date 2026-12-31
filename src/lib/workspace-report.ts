@@ -25,7 +25,7 @@ const receipt = z.object({ id:z.string().uuid(),amount,paid_on:date,invoice,
 const expense = z.object({ id:z.string().uuid(),expense_date:date,amount,currency:z.string().length(3),
   description:z.string().max(10000).nullable(),merchant:z.string().max(500).nullable(),status:z.enum(['DRAFT','SUBMITTED','APPROVED','REIMBURSED']) })
 export const expenseEvidenceSchema = expense.extend({
-  user_id:z.string().uuid(), category:z.string().max(100),
+  user_id:z.string().uuid(), category:z.string().max(100).nullable().transform(value=>value?.trim() || 'Uncategorized'),
   receipt_path:z.string().max(200).nullable(), receipt_url:z.string().max(2048).nullable(),
   reviewed_at:z.string().datetime({offset:true}).nullable(),
 })
@@ -35,7 +35,16 @@ export type ReportScope = { ownerId:string; period:ReturnType<typeof reportPerio
 
 // Caller supplies a cookie-authenticated, non-privileged client. Every read is
 // governed by RLS; no ownership identifier is accepted from the URL.
-export async function loadWorkspaceReport(client: SupabaseClient, query: z.infer<typeof workspaceReportQuery>, scope?:ReportScope) {
+// Verify the ordered result before releasing a file. Both passes run under
+// the original actor's RLS. Reject drift rather than merging inconsistent pages.
+export async function loadWorkspaceReport(client: Pick<SupabaseClient,'from'>, query: z.infer<typeof workspaceReportQuery>, scope?:ReportScope) {
+  const report = await readReport(client,query,scope)
+  const check = await readReport(client,query,scope)
+  if (JSON.stringify(report) !== JSON.stringify(check)) throw new Error('Records changed during export')
+  return report
+}
+
+async function readReport(client: Pick<SupabaseClient,'from'>, query: z.infer<typeof workspaceReportQuery>, scope?:ReportScope) {
   const period = scope?.period ?? reportPeriod(query.year,query.month)
   const rows: ReportRow[] = []
   const expenses:ExpenseEvidence[] = []

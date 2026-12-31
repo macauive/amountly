@@ -1,4 +1,5 @@
 'use client'
+import { useSearchText } from '@/components/SearchScope'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -21,7 +22,11 @@ export default function RecordsPage() {
 }
 function RecordResults() {
   const {user}=useAuth(), router=useRouter(), params=useSearchParams()
-  const queryString=params?.toString()??'', filters=parseRecordFilters(new URLSearchParams(queryString))
+  const [term,remember] = useSearchText()
+  const queryString=params?.toString()??''
+  const active=new URLSearchParams(queryString)
+  if(!active.has('q')) active.set('q',term)
+  const filters=parseRecordFilters(active)
   const form=filters??emptyRecordFilters
   const [records,setRecords]=useState<SearchRecord[]>([])
   const [busy,setBusy]=useState(true), [error,setError]=useState(''), [retry,setRetry]=useState(0)
@@ -44,11 +49,11 @@ function RecordResults() {
     }).catch(()=>{if(active)setError('Could not load all searchable records. No partial results are shown.')}).finally(()=>{if(active)setBusy(false)})
     return ()=>{active=false}
   },[user?.id,user?.organization_id,user?.account_type,user?.role,retry])
-  const results=filterRecords(records,filters), scope=filters?recordsHref(filters):'/records'
-  const search=(next:RecordFilters)=>{if(next.start&&next.end&&next.start>next.end){setError('Choose a From date before the Through date.');return}setError('');router.replace(recordsHref(next),{scroll:false})}
+  const results=filterRecords(records,filters), scope=filters?recordsHref({...filters,q:''}):'/records'
+  const search=(next:RecordFilters)=>{if(next.start&&next.end&&next.start>next.end){setError('Choose a From date before the Through date.');return}setError('');remember(next.q);router.replace(recordsHref({...next,q:''}),{scroll:false})}
   return <section className="mx-auto max-w-6xl space-y-5 p-4 sm:p-6">
     <div><h1 className="text-2xl font-bold">Find financial records</h1><p className="mt-1 text-sm text-muted-foreground">Search invoices, bills and expenses you can access. Open a result to inspect its source. No AI processing.</p></div>
-    <form className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-3" key={queryString} onSubmit={e=>{e.preventDefault();const next=parseRecordFilters(new URLSearchParams([...new FormData(e.currentTarget)].map(([key,value])=>[key,String(value)])));if(next)search(next);else setError('Choose valid filters and a From date before the Through date.')}}>
+    <form className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-3" key={queryString+term} onSubmit={e=>{e.preventDefault();const next=parseRecordFilters(new URLSearchParams([...new FormData(e.currentTarget)].map(([key,value])=>[key,String(value)])));if(next)search(next);else setError('Choose valid filters and a From date before the Through date.')}}>
       <label className="grid gap-1 text-sm sm:col-span-3">Search<input className="rounded-md border bg-background p-2" name="q" defaultValue={form.q} maxLength={100} placeholder="Merchant, invoice number, description or amount" /></label>
       <label className="grid gap-1 text-sm">From<input className="rounded-md border bg-background p-2" type="date" name="start" defaultValue={form.start}/></label>
       <label className="grid gap-1 text-sm">Through<input className="rounded-md border bg-background p-2" type="date" name="end" defaultValue={form.end}/></label>
@@ -61,7 +66,7 @@ function RecordResults() {
     {!filters&&<p role="alert">This search link has invalid filters. Clear filters to choose a valid search.</p>}
     {error&&<div role="alert">{error}<Button variant="outline" onClick={()=>setRetry(n=>n+1)}>Try again</Button></div>}
     {busy?<p role="status">Loading accessible records…</p>:!error&&<>
-      <p className="text-sm text-muted-foreground">{results.length} matching records · Invoice dates are issue dates; bill dates are due dates.</p>
+      <p className="text-sm text-muted-foreground">{results.length} matching record{results.length===1?'':'s'} · Invoices use issue dates and bills use due dates.</p>
       <ul className="space-y-3">{results.map(record=><li key={`${record.kind}:${record.id}`}><Card><CardContent className="flex flex-wrap items-center justify-between gap-3 p-4"><div className="min-w-0"><Link className="wrap-break-word font-semibold underline" href={sourceRecordHref(record,scope)}>{record.label}</Link><p className="wrap-break-word text-sm text-muted-foreground">{record.detail}</p><p className="mt-1 text-sm">{record.amount.toFixed(2)} {record.currency} · {record.date.slice(0,10)} · {recordStatusLabel(record.status)}</p></div><div className="flex flex-wrap gap-2"><Badge variant="secondary">{record.kind.replace('_',' ')}</Badge>{record.kind==='expenses'&&<Badge variant="outline">{record.receipt?'Receipt attached':'Missing receipt'}</Badge>}</div></CardContent></Card></li>)}</ul>
       {!results.length&&<div className="space-y-3 rounded-xl border p-5"><p>No records match this search and its filters.</p><Button variant="outline" onClick={()=>search({...emptyRecordFilters,q:filters?.q??''})}>Search all records</Button></div>}
     </>}

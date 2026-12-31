@@ -1,0 +1,46 @@
+# Amountly audit implementation
+
+This change targets the December 2026 audit. Finding numbers below correspond to the original review of `392a68c`. The web changes and database scripts belong together.
+
+## Rollout
+
+1. Rehearse against a disposable copy first. Take a recoverable database backup before applying database changes in a hosted environment.
+2. Apply `supabase/migrations/20261230210000_workflow_consistency.sql` after the November workspace migrations. It adds filing versioning, private filing history, corrected quarter seeding and the invoice issue command with a public sender snapshot. Existing payments, older period dates and issued documents are preserved.
+3. For Render, reapply `ops/render/receipt-storage-quota.sql` as schema owner after the core tables and capture tables exist. This takes exclusive storage locks and recomputes usage. Plan for a brief interruption to uploads. Ensure the PostgREST schema cache recognizes the new invoice command before releasing the app.
+4. Verify invoice issuance and PDF download, a direct receipt retry and a stale filing edit in a test workspace. Deploy the web version only with the database prerequisites in place. An application rollback can retain the additive tables and command. Earlier clients may still issue an invoice without recording sender details.
+5. `ops/render/staged-receipts.sql` is an optional, read-only aggregate report for the schema owner. It counts direct uploads older than seven days without attachment evidence or a kept draft. It excludes legacy uploads and previously linked originals. It never removes files. Investigate candidate counts before considering any retention action.
+
+## Phase 1 · Privacy and accuracy
+
+| Findings | Behavior and regression coverage |
+| --- | --- |
+| 01 | Pending sign-out hides the workspace and persists one non-sensitive lock flag. Retry remains available while the session is live or unconfirmed. Auth tests cover failed requests, stale profile work and cross-tab revalidation. |
+| 02 | Overview calculations run locally. Only an explicit request shares selected month and currency aggregates. Incomplete reads suppress explanations. Provider configuration is checked before quota use. Tests include 101 rows, path-only receipts and no configured provider. |
+| 03 | Reminder wording is local and editable. The invoice is fetched before drafting and rechecked before copying. A closed or superseded request cannot overwrite the next draft. No email is sent. |
+| 05 | The shared draft calculator rejects missing descriptions and invalid numbers, rounds each line before tax and validates aggregate limits. Invoice, supplier bill and purchase order editors preserve manual lines when capture completes. |
+| 06–07 | Overview separates current balances from monthly activity, respects currency and reversals, and exposes per-source retries. A failed read cannot contribute a zero to that source’s displayed total. Time entries use the saved week timezone. |
+| 08–09 | Filing edits preserve status. Mark filed changes filing evidence only. Concurrent writes check the expected version. The ledger retains before and after filing and payment values without notes. Unreviewed years permit record management while estimates and automatic deadline creation remain gated. |
+| 15 | Forms scroll inside the viewport with reachable footer actions. New invoices allow inline client creation. |
+
+## Phase 2 · Shared rules and data access
+
+- **04, 10–13** Verification asks for email again and never places it in a newly generated link. Free-text searches stay in memory. Legacy query links are accepted. Quarter coverage, export rows, missing categories, nullable expense edits and the solo review predicate now have explicit handling.
+- **14** Workspace and accountant exports and financial review compare two ordered reads. Changes between reads invalidate the result. This costs an extra read and does not give database-level snapshot isolation. Exports recheck authorization before releasing the file.
+- **16, 23, 25** Bill links honor account capabilities. Overview uses smaller projections. Pickers page through records with an ID tie-breaker. Invoice reads batch related payments. Narrow ChatGPT tools load only the requested domain. Payment indexing and category baselines avoid repeated scans.
+- **24** Render retries reuse an owner-scoped upload ID for the selected file. The server compares bytes and type, then records first attachment in the expense transaction. A fresh file selection can allocate another ID. The legacy storage adapter keeps its previous behavior.
+
+## Phase 3 · Everyday workflows
+
+- **17–19** The header has one keyboard-accessible action menu. Creation links open editable drafts. The payment shortcut narrows the invoice list. Compact summaries, collapsible filters, labeled mobile rows, focus treatment and new light and dark colors support smaller screens.
+- **20–22** Issued invoices retain approved public billing details for PDF and preview. Older invoices use the existing organization or Amountly fallback. Reports and exports have a direct destination. Settings shows supported currencies and available integrations. Signup explains password rules and the home page introduces the solo workflow.
+
+## Phase 4 · Maintainability
+
+- **26–29** The dashboard uses a separate calculation module and read service. Route-level loading and error views provide recovery. The Pages API document handlers share authenticated client selection. The browser adapter exposes a narrower surface. Eight unused prototype components and the unused global query provider were removed. The existing advanced routes remain available behind their previous visibility rules.
+- **Verification** Run `npm run check` from the repository root. The release gate covers both test formats, authorization, migrations, build and worker packaging. `npm run lint` is the repository’s TypeScript check. The optional external-stack integration scripts are separate.
+
+## Verification boundaries
+
+Browser checks used the isolated synthetic solo preview. At 320 and 390 pixels, the client form was scrollable and the pricing error appeared in the invoice draft. Tablet and desktop checks covered search, the sidebar, dark mode, the three-item review queue, 2027 records and accountant export discovery. The browser preview is a fixture. It does not reproduce all hosted role combinations, a real identity provider, live AI calls or production latency.
+
+Remaining scaling work includes server-side search and aggregation for large histories. The current selectors page through eligible records. The two-pass export check trades additional reads for drift detection. The Next.js build warns about React 18 support. A React upgrade requires a separate PDF runtime compatibility check.

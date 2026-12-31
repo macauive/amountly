@@ -65,7 +65,20 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
           else await connection.query('update amountly_files.capture_drafts set contents=null,receipt_path=$1 where id=$2 and owner_id=$3', [objectPath, capture.id, identity.id])
         }
       }
-      if (!promoted) await connection.query('insert into amountly_files.receipts (path, owner_id, content_type, contents) values ($1,$2,$3,$4)', [objectPath, identity.id, type, bytes])
+      const uploadId = request.headers.has('x-upload-id') ? z.string().uuid().parse(request.headers.get('x-upload-id')) : null
+      if (!promoted && uploadId) {
+        // Only an exact retry of this owner's upload can reuse its immutable object.
+        if (!capture) await connection.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [identity.id])
+        const existing = await connection.query(
+          'select path, (content_type=$3 and contents=$4) as matches from amountly_files.receipts where owner_id=$1 and upload_id=$2',
+          [identity.id, uploadId, type, bytes])
+        if (existing.rows[0]) {
+          if (!existing.rows[0].matches) throw new AiHttpError(409, 'Upload changed')
+          objectPath = existing.rows[0].path
+          promoted = true
+        }
+      }
+      if (!promoted) await connection.query('insert into amountly_files.receipts (path, owner_id, content_type, contents, upload_id) values ($1,$2,$3,$4,$5)', [objectPath, identity.id, type, bytes, uploadId])
       await connection.query('commit')
       return Response.json({ path: objectPath }, { status: 201, headers })
     }

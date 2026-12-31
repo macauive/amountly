@@ -28,17 +28,17 @@ export function canDraftInvoiceReminder(invoice: Invoice) {
 }
 
 export async function draftInvoiceReminder(invoice: Invoice): Promise<InvoiceReminderDraft> {
-  return runAiTask<InvoiceReminderDraft>('invoice_reminder', {
-    invoice_number: invoice.invoice_number,
-    total: invoice.total,
-    currency: invoice.currency,
-    due_date: invoice.due_date,
-    status: invoice.status,
-    client: {
-      name: invoice.client?.name,
-      contact_name: invoice.client?.contact_name,
-    },
-  })
+  if (!canDraftInvoiceReminder(invoice) || !invoice.balance_due || invoice.balance_due <= 0) throw new Error('Reload the invoice to verify the balance.')
+  // Keep every financial statement deterministic and editable before copying.
+  const balance = new Intl.NumberFormat('en-US',{style:'currency',currency:invoice.currency,currencyDisplay:'code'}).format(invoice.balance_due)
+  const overdue = invoice.status === InvoiceStatus.overdue
+  const name = invoice.client?.contact_name || invoice.client?.name
+  return {
+    tone: overdue ? 'firm' : 'friendly',
+    subject: `Payment reminder for invoice ${invoice.invoice_number}`,
+    body: `Hello${name ? ' '+name : ''},\n\nInvoice ${invoice.invoice_number} has an outstanding balance of ${balance}. The due date ${overdue ? 'was' : 'is'} ${invoice.due_date.slice(0,10)}. Please let me know if you have any questions or have already paid.\n\nThank you.`,
+    reason: 'Prepared from the current invoice balance. Review before sharing.',
+  }
 }
 
 export async function captureInvoiceLineFromText(text: string): Promise<InvoiceLineCaptureResult> {

@@ -1,3 +1,4 @@
+import { readPages } from '@/services/read-pages'
 import { getSupabaseClient } from '@/lib/supabase'
 import type { Client, CreateClientInput, UpdateClientInput } from '@/types/models'
 
@@ -20,10 +21,7 @@ export async function getClients(filters?: ClientFilters): Promise<Client[]> {
     query = query.eq('user_id', filters.userId)
   }
 
-  const { data, error } = await query
-
-  if (error) throw error
-  return data as Client[]
+  return readPages<Client>(query.order('id'))
 }
 
 export async function getClient(id: string): Promise<Client | null> {

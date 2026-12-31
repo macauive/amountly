@@ -1,8 +1,6 @@
-import { serverClient, nodeHeaders } from '@/lib/platform/server'
+import { reportClient } from '@/lib/platform/report-client'
 import { AiHttpError } from '@/lib/ai/server'
-import type { SupabaseClient } from '@supabase/supabase-js'
 import type { NextApiRequest, NextApiResponse } from 'next'
-import { createServerClient, serializeCookieHeader } from '@supabase/ssr'
 import { z } from 'zod/v3'
 import { AccountType, Capability, Role } from '@/types/enums'
 import { hasCapability } from '@/lib/capabilities'
@@ -20,14 +18,7 @@ export default async function handler(request:NextApiRequest,response:NextApiRes
   const query = workspaceReportQuery.safeParse(request.query)
   if (!query.success) return fail(400)
   try {
-    const client = process.env.NEXT_PUBLIC_BACKEND === 'render'
-      ? await serverClient(nodeHeaders(request.headers)) as unknown as SupabaseClient
-      : createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,{
-      cookies:{
-        getAll:()=>Object.entries(request.cookies).map(([name,value])=>({name,value:value ?? ''})),
-        setAll:entries=>{ response.setHeader('Set-Cookie',entries.map(({name,value,options})=>serializeCookieHeader(name,value,options))) },
-      },
-    })
+    const client = await reportClient(request,response)
     const {data:identity,error:authError}=await client.auth.getUser()
     if (authError || !identity.user) return fail(401)
     const profile = await client.from('users').select('account_type,role,is_active').eq('id',identity.user.id).maybeSingle()
@@ -35,6 +26,11 @@ export default async function handler(request:NextApiRequest,response:NextApiRes
     const actor = profileSchema.safeParse(profile.data)
     if (!actor.success || !hasCapability(actor.data.account_type,actor.data.role,Capability.exportTaxDocuments)) return fail(403)
     const result = await loadWorkspaceReport(client,query.data)
+    const current = await reportClient(request,response)
+    const check = await current.auth.getUser()
+    if (check.error || check.data.user?.id !== identity.user.id) return fail(401)
+    const fresh = await current.from('users').select('account_type,role,is_active').eq('id',identity.user.id).maybeSingle()
+    if (fresh.error || JSON.stringify(profileSchema.parse(fresh.data))!==JSON.stringify(actor.data)) return fail(403)
     response.setHeader('Content-Type','text/csv; charset=utf-8')
     response.setHeader('Content-Disposition',`attachment; filename="${result.filename}"`)
     return response.status(200).send(result.csv)

@@ -1,11 +1,10 @@
+import { reportClient } from '@/lib/platform/report-client'
 import { Buffer } from 'node:buffer'
 import type { NextApiRequest, NextApiResponse } from 'next'
-import type { SupabaseClient } from '@supabase/supabase-js'
-import { createServerClient, serializeCookieHeader } from '@supabase/ssr'
 import { z } from 'zod/v3'
 import { AccountType, Capability, Role } from '@/types/enums'
 import { hasCapability } from '@/lib/capabilities'
-import { nodeHeaders, requireIdentity, serverClient, validateOrigin } from '@/lib/platform/server'
+import { nodeHeaders, requireIdentity, validateOrigin } from '@/lib/platform/server'
 import { AiHttpError } from '@/lib/ai/server'
 import { loadWorkspaceReport, ReportLimitError } from '@/lib/workspace-report'
 import { accountantPacketPeriod, accountantPacketQuery, buildAccountantPacket, PacketIntegrityError, PacketLimitError } from '@/lib/accountant-packet'
@@ -57,12 +56,7 @@ export default async function handler(request:NextApiRequest,response:NextApiRes
     const headers = nodeHeaders(request.headers)
     validateOrigin(headers)
     const render = process.env.NEXT_PUBLIC_BACKEND === 'render'
-    const client = render ? await serverClient(headers) as unknown as SupabaseClient
-      : createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,{
-        global:{fetch:(input,init)=>fetch(input,{...init,signal:AbortSignal.timeout(10000),cache:'no-store'})},
-        cookies:{getAll:()=>Object.entries(request.cookies).map(([name,value])=>({name,value:value??''})),
-          setAll:entries=>{response.setHeader('Set-Cookie',entries.map(({name,value,options})=>serializeCookieHeader(name,value,options)))}},
-      })
+    const client = await reportClient(request,response)
     async function authorized() {
       const {data,error} = await client.auth.getUser()
       if (error || !data.user) throw new AiHttpError(401,'Sign in to continue')

@@ -26,6 +26,8 @@ tables.expenses=[
 tables.invoices=[{id:id(50),user_id:owner,organization_id:null,client_id:id(20),client:tables.clients[0],invoice_number:'INV-2026-001',issue_date:'2026-10-01',due_date:'2026-10-10',subtotal:1200,total:1200,tax_amount:0,tax_rate:0,currency:'USD',status:'SENT',payments:[],line_items:[],created_at:stamp,updated_at:stamp,notes:'Website design'}]
 tables.vendor_bills=[{id:id(60),user_id:owner,organization_id:null,vendor_id:id(30),vendor:tables.vendors[0],bill_number:'BILL-2026-101',issue_date:'2026-10-01',date:'2026-10-01',due_date:'2026-10-11',subtotal:80,total:80,tax_amount:0,tax_rate:0,currency:'USD',status:'overdue',line_items:[],created_at:stamp,updated_at:stamp,notes:'Sample print supplier'}]
 tables.bills=[]
+tables.tax_filings=[]
+tables.expenses[0].reviewed_at=stamp
 const originals=new Map(),financialRequests=new Map()
 let started=false,pool,server,app
 function sql(text){return execFileSync(path.join(bin,'psql'),['-X','-qAt','-v','ON_ERROR_STOP=1','-h',socket,'-U','amountly_test','-d','postgres','-c',text],{encoding:'utf8',stdio:'pipe'}).trim()}

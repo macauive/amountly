@@ -1,3 +1,5 @@
+import { TaxFilingStatus } from '@/types/enums'
+import { format } from 'date-fns'
 import { getSupabaseClient } from '@/lib/supabase'
 import type { TaxFiling, CreateTaxFilingInput, UpdateTaxFilingInput } from '@/types/models'
 
@@ -21,38 +23,40 @@ export async function createTaxFiling(input: CreateTaxFilingInput): Promise<TaxF
     .select()
     .single()
 
-  if (error) throw new Error(error.message)
+  if (error) throw new Error('Filing could not be saved. Refresh and check for changes.')
   return data as TaxFiling
 }
 
-export async function updateTaxFiling(id: string, input: UpdateTaxFilingInput): Promise<TaxFiling> {
+export async function updateTaxFiling(id: string, input: UpdateTaxFilingInput, version: string): Promise<TaxFiling> {
   const supabase = getSupabaseClient()
   const { data, error } = await supabase
     .from('tax_filings')
     .update(input)
     .eq('id', id)
+    .eq('updated_at', version)
     .select()
     .single()
 
-  if (error) throw new Error(error.message)
+  if (error) throw new Error('Filing could not be saved. Refresh and check for changes.')
   return data as TaxFiling
 }
 
-export async function deleteTaxFiling(id: string): Promise<void> {
+export async function deleteTaxFiling(id: string, version: string): Promise<void> {
   const supabase = getSupabaseClient()
   const { error } = await supabase
     .from('tax_filings')
     .delete()
     .eq('id', id)
+    .eq('updated_at', version).select('id').single()
 
-  if (error) throw new Error(error.message)
+  if (error) throw new Error('Filing could not be saved. Refresh and check for changes.')
 }
 
-export async function markTaxFilingFiled(id: string): Promise<TaxFiling> {
+export async function markTaxFilingFiled(id: string, version: string): Promise<TaxFiling> {
   return updateTaxFiling(id, {
-    status: 'filed' as any,
-    filed_date: new Date().toISOString().split('T')[0],
-  })
+    status: TaxFilingStatus.filed,
+    filed_date: format(new Date(), 'yyyy-MM-dd'),
+  }, version)
 }
 
 // Seed standard quarterly estimated tax deadlines for the current year

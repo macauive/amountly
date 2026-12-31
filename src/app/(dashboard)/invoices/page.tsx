@@ -1,17 +1,18 @@
 'use client'
 
+import { useCreateIntent } from '@/components/useCreateIntent'
 import { useState, useEffect, useRef } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { RecordListFilters, useRecordListFilters } from '@/components/RecordListFilters'
 import { invoiceSearchRecord } from '@/lib/search-records'
-import { sourceRecordHref } from '@/lib/record-search'
+import { draftTotals, lineAmount } from '@/lib/draft-totals'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCapability } from '@/hooks/useCapability'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppState } from '@/contexts/AppStateContext'
 import { getInvoices, getInvoice, saveInvoiceDraft, invoiceAction } from '@/services/invoices.service'
-import { getClients } from '@/services/clients.service'
+import { createClient, getClients } from '@/services/clients.service'
 import type { Invoice, Client, CreateInvoiceInput, CreateInvoiceLineItemInput } from '@/types/models'
 import { AccountType, Capability, InvoiceStatus, invoiceStatusLabels } from '@/types/enums'
 
@@ -102,7 +103,10 @@ export default function InvoicesPage() {
   const { organization } = useAppState()
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const invoiceList=useRecordListFilters(invoices,invoiceSearchRecord)
-  const visibleInvoices=invoiceList.rows
+  const choosingPayment = new URLSearchParams(queryString).getAll('action').join(',') === 'payment'
+  const visibleInvoices = choosingPayment ? invoiceList.rows.filter(i=>canDraftInvoiceReminder(i) && Number(i.balance_due)>0) : invoiceList.rows
+  const [newClient, setNewClient] = useState('')
+  const canAddClient = useCapability(Capability.manageClients)
   const [clients, setClients] = useState<Client[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -113,6 +117,8 @@ export default function InvoicesPage() {
   const [pdfInvoice, setPdfInvoice] = useState<Invoice | null>(null)
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false)
   const [loadingPdf, setLoadingPdf] = useState<string | null>(null)
+  const reminderRequest = useRef(0)
+  const lineRequest = useRef(0)
   const [reminderDialogOpen, setReminderDialogOpen] = useState(false)
   const [reminderInvoice, setReminderInvoice] = useState<Invoice | null>(null)
   const [reminderDraft, setReminderDraft] = useState<InvoiceReminderDraft | null>(null)
@@ -160,7 +166,7 @@ export default function InvoicesPage() {
       if (editInvoice) await openEditDialog(editInvoice)
     } catch (err) {
       // Keep provider details out of the browser console.
-      const errorMessage = err instanceof Error ? err.message : 'Failed to load data'
+      const errorMessage = 'Could not load invoices and clients. Please try again.'
       setError(errorMessage)
       toast.error(errorMessage)
     } finally {
@@ -184,8 +190,10 @@ export default function InvoicesPage() {
     setLineItems([{ description: '', quantity: 1, rate: 0, amount: 0 }])
     setLineCaptureText('')
     setLineCaptureSummary(null)
+    setNewClient('')
     setDialogOpen(true)
   }
+  useCreateIntent(!loading && !error && canCreate && !dialogOpen, openCreateDialog)
 
   const openEditDialog = async (row: Invoice) => {
     let invoice: Invoice | null
@@ -210,12 +218,13 @@ export default function InvoicesPage() {
               description: item.description,
               quantity: item.quantity,
               rate: item.rate,
-              amount: item.amount,
+              amount: lineAmount(item.quantity, item.rate),
             }))
         : [{ description: '', quantity: 1, rate: 0, amount: 0 }]
     )
     setLineCaptureText('')
     setLineCaptureSummary(null)
+    setNewClient('')
     setDialogOpen(true)
   }
 
@@ -225,7 +234,7 @@ export default function InvoicesPage() {
 
     // Recalculate amount
     if (field === 'quantity' || field === 'rate') {
-      updated[index].amount = updated[index].quantity * updated[index].rate
+      updated[index].amount = lineAmount(updated[index].quantity, updated[index].rate)
     }
 
     setLineItems(updated)
@@ -242,6 +251,7 @@ export default function InvoicesPage() {
   }
 
   const handleLineCapture = async (text = lineCaptureTextareaRef.current?.value ?? lineCaptureText) => {
+    const request = ++lineRequest.current
     try {
       setLineCaptureSummary('Asking Amountly AI...')
       const captured = await captureInvoiceLineFromText(text)
@@ -249,30 +259,21 @@ export default function InvoicesPage() {
         description: captured.description,
         quantity: captured.quantity,
         rate: captured.rate,
-        amount: captured.amount,
+        amount: lineAmount(captured.quantity, captured.rate),
       }
-      const hasOnlyEmptyLine =
-        lineItems.length === 1 &&
-        !lineItems[0].description &&
-        lineItems[0].quantity === 1 &&
-        lineItems[0].rate === 0
-
-      setLineItems(hasOnlyEmptyLine ? [nextLine] : [...lineItems, nextLine])
+      if (request !== lineRequest.current) return
+      setLineItems(current => current.length === 1 && !current[0].description &&
+        current[0].quantity === 1 && current[0].rate === 0 ? [nextLine] : [...current, nextLine])
       setLineCaptureSummary(captured.reason)
     } catch (error) {
+      if (request !== lineRequest.current) return
       const message = error instanceof Error ? error.message : 'AI line capture failed'
       setLineCaptureSummary(message)
       toast.error(message)
     }
   }
 
-  const calculateTotals = (taxRateOverride?: number) => {
-    const subtotal = lineItems.reduce((sum, item) => sum + item.amount, 0)
-    const taxRate = taxRateOverride ?? (parseFloat(formData.tax_rate) || 0)
-    const taxAmount = subtotal * (taxRate / 100)
-    const total = subtotal + taxAmount
-    return { subtotal, taxAmount, total }
-  }
+  const calculateTotals = (tax = Number(formData.tax_rate)) => draftTotals(lineItems, tax)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -291,7 +292,9 @@ export default function InvoicesPage() {
         return
       }
 
-      const { subtotal, taxAmount, total } = calculateTotals(taxRate)
+      const { subtotal, taxAmount, total, error } = calculateTotals(taxRate)
+      if (error) { toast.error(error); return }
+      lineRequest.current++
 
       const invoiceData: CreateInvoiceInput = {
         user_id: user?.account_type === AccountType.business ? undefined : user?.id,
@@ -311,12 +314,11 @@ export default function InvoicesPage() {
       }
 
       const lineItemsData: Omit<CreateInvoiceLineItemInput, 'invoice_id'>[] = lineItems
-        .filter(item => item.description)
         .map((item, index) => ({
           description: item.description,
           quantity: item.quantity,
           rate: item.rate,
-          amount: item.amount,
+          amount: lineAmount(item.quantity, item.rate),
           order: index,
         }))
 
@@ -364,13 +366,21 @@ export default function InvoicesPage() {
   const handleDownloadPdf = openPdfPreview
 
   const openReminderDraft = async (invoice: Invoice) => {
+    const request = ++reminderRequest.current
     setReminderInvoice(invoice)
     setReminderDraft(null)
     setReminderDialogOpen(true)
     try {
-      setReminderDraft(await draftInvoiceReminder(invoice))
+      const current = await getInvoice(invoice.id)
+      if (request !== reminderRequest.current) return
+      if (!current) throw new Error('Reload your invoices.')
+      const draft = await draftInvoiceReminder(current)
+      if (request !== reminderRequest.current) return
+      setReminderInvoice(current)
+      setReminderDraft(draft)
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'AI reminder draft failed'
+      if (request !== reminderRequest.current) return
+      const message = 'Could not draft the reminder. Check the current balance and try again.'
       toast.error(message)
       setReminderDialogOpen(false)
     }
@@ -385,7 +395,7 @@ export default function InvoicesPage() {
     totals[invoice.currency] = (totals[invoice.currency] ?? 0) + (invoice.balance_due ?? invoice.total)
     return totals
   }, {})
-  const outstandingLabel = Object.entries(outstandingByCurrency).map(([currency, amount]) => new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount)).join(' · ') || '$0.00'
+  const outstandingLabel = Object.entries(outstandingByCurrency).map(([currency, amount]) => new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay:'code' }).format(amount)).join(' · ') || '$0.00'
 
   if (loading) {
     return (
@@ -412,8 +422,8 @@ export default function InvoicesPage() {
     )
   }
 
-  const { subtotal, taxAmount, total } = calculateTotals()
-  const invoiceMoney = (amount: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: formData.currency }).format(amount)
+  const { subtotal, taxAmount, total, error: draftError } = calculateTotals()
+  const invoiceMoney = (amount: number) => !Number.isFinite(amount) ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: formData.currency }).format(amount)
 
   return (
     <div className="p-6 space-y-6">
@@ -429,7 +439,7 @@ export default function InvoicesPage() {
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="record-summary grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium">Total Invoices</CardTitle>
@@ -468,6 +478,7 @@ export default function InvoicesPage() {
         </Card>
       </div>
 
+      {choosingPayment && <p role="status" className="rounded-lg border bg-card p-4">Select an open invoice to record a payment. <Link className="underline" href="/invoices">Show all invoices</Link></p>}
       <RecordListFilters statuses={Object.values(InvoiceStatus)} invalid={invoiceList.invalid}/>
       {invoices.length === 0 ? (
         <Card>
@@ -490,7 +501,7 @@ export default function InvoicesPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <Table>
+            <Table className="mobile-records">
               <TableHeader>
                 <TableRow>
                   <TableHead>Invoice #</TableHead>
@@ -507,22 +518,22 @@ export default function InvoicesPage() {
                 {!visibleInvoices.length&&<TableRow><TableCell colSpan={8}>No invoices match these filters.</TableCell></TableRow>}
                 {visibleInvoices.map((invoice) => (
                   <TableRow key={invoice.id}>
-                    <TableCell className="font-medium"><Link className="underline underline-offset-4" href={sourceRecordHref({kind:'invoices',id:invoice.id},'/invoices'+(queryString?'?'+queryString:''))}>{invoice.invoice_number}</Link></TableCell>
-                    <TableCell>{invoice.client?.name || '-'}</TableCell>
-                    <TableCell>{formatDateOnly(invoice.issue_date)}</TableCell>
-                    <TableCell>{formatDateOnly(invoice.due_date)}</TableCell>
-                    <TableCell className="text-right font-medium">
+                    <TableCell data-label="Invoice #" className="font-medium"><Link className="underline underline-offset-4" href={`/invoices/${invoice.id}?returnTo=${encodeURIComponent('/invoices'+(queryString?'?'+queryString:''))}`}>{invoice.invoice_number}</Link></TableCell>
+                    <TableCell data-label="Client">{invoice.client?.name || '-'}</TableCell>
+                    <TableCell data-label="Issue Date">{formatDateOnly(invoice.issue_date)}</TableCell>
+                    <TableCell data-label="Due Date">{formatDateOnly(invoice.due_date)}</TableCell>
+                    <TableCell data-label="Amount" className="text-right font-medium">
                       <span className="flex items-center justify-end gap-1">
-                        {new Intl.NumberFormat('en-US', { style: 'currency', currency: invoice.currency }).format(invoice.total)}
+                        {new Intl.NumberFormat('en-US', { style: 'currency', currency: invoice.currency, currencyDisplay:'code' }).format(invoice.total)}
                       </span>
                     </TableCell>
-                    <TableCell className="text-right">{new Intl.NumberFormat('en-US', { style: 'currency', currency: invoice.currency }).format(invoice.balance_due ?? invoice.total)}</TableCell>
-                    <TableCell>
+                    <TableCell data-label="Balance due" className="text-right">{new Intl.NumberFormat('en-US', { style: 'currency', currency: invoice.currency, currencyDisplay:'code' }).format(invoice.balance_due ?? invoice.total)}</TableCell>
+                    <TableCell data-label="Status">
                       <Badge variant={getStatusVariant(invoice.status)}>
                         {(invoice.amount_paid ?? 0) > 0 && invoice.status === InvoiceStatus.sent ? 'Partially paid' : invoiceStatusLabels[invoice.status]}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell data-label="Actions" className="text-right">
                       {invoice.status === InvoiceStatus.draft && canSend && (
                         <Button
                           variant="ghost"
@@ -564,12 +575,13 @@ export default function InvoicesPage() {
                       >
                         <Download className="w-4 h-4" />
                       </Button>
+                      {invoice.status === InvoiceStatus.draft && <>
                       <Button
                         variant="ghost"
                         size="icon"
                         onClick={() => openEditDialog(invoice)}
                         title="Edit draft"
-                        disabled={!canEdit || invoice.status !== InvoiceStatus.draft || !!invoice.time_links?.length}
+                        disabled={!canEdit || !!invoice.time_links?.length}
                       >
                         <Pencil className="w-4 h-4" />
                       </Button>
@@ -577,7 +589,7 @@ export default function InvoicesPage() {
                         variant="ghost"
                         size="icon"
                         aria-label="Delete draft"
-                        disabled={!canDelete || invoice.status !== InvoiceStatus.draft}
+                        disabled={!canDelete}
                         onClick={() => {
                           setSelectedInvoice(invoice)
                           setDeleteDialogOpen(true)
@@ -585,6 +597,7 @@ export default function InvoicesPage() {
                       >
                         <Trash2 className="w-4 h-4" />
                       </Button>
+                      </>}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -595,7 +608,7 @@ export default function InvoicesPage() {
       )}
 
       {/* Create Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog open={dialogOpen} onOpenChange={open => { if (!open) lineRequest.current++; setDialogOpen(open) }}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{isCreateMode ? 'New Invoice' : 'Edit Invoice'}</DialogTitle>
@@ -641,6 +654,24 @@ export default function InvoicesPage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  {canAddClient && <details open={!clients.length || undefined}>
+                    <summary className="cursor-pointer text-sm underline">Add a client here</summary>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Input aria-label="New client name" maxLength={150} placeholder="Client or company name" value={newClient} onChange={e=>setNewClient(e.target.value)}/>
+                      <Button type="button" variant="outline" disabled={!newClient.trim() || saving} onClick={async()=>{
+                        if (!user || saving || !newClient.trim() || newClient.length > 150) return
+                        setSaving(true)
+                        try {
+                          const client = await createClient({name:newClient.trim(), is_active:true,
+                            user_id:user.account_type === AccountType.business ? undefined : user.id, organization_id:user.organization_id})
+                          setClients(rows=>[client,...rows])
+                          setFormData(fields=>({...fields, client_id:client.id}))
+                          setNewClient('')
+                        } catch { toast.error('Could not add the client. Check Contacts before retrying.') }
+                        finally { setSaving(false) }
+                      }}>Add and select client</Button>
+                    </div>
+                  </details>}
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -735,12 +766,12 @@ export default function InvoicesPage() {
                   )}
                   {isCreateMode && <p className="text-sm text-muted-foreground pb-3">Billing tracked work? <Link href="/time-entries" className="underline">Review time entries</Link> before adding lines.</p>}
                   {lineItems.map((item, index) => (
-                    <div key={index} className="grid grid-cols-12 gap-2 items-end">
+                    <div key={index} className="line-entry grid grid-cols-12 gap-2 items-end">
                       <div className="col-span-5">
                         <Input
                           aria-label={`Line ${index + 1} description`}
                           maxLength={1000}
-                          placeholder="Description"
+                          required placeholder="Description"
                           value={item.description}
                           onChange={(e) => updateLineItem(index, 'description', e.target.value)}
                         />
@@ -789,6 +820,7 @@ export default function InvoicesPage() {
                 </div>
               </div>
 
+              {draftError && <p className="text-sm text-destructive" role="status">{draftError}</p>}
               {/* Totals */}
               <div className="flex justify-end">
                 <div className="w-64 space-y-2">
@@ -820,7 +852,7 @@ export default function InvoicesPage() {
               </div>
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+              <Button type="button" variant="outline" onClick={() => { lineRequest.current++; setDialogOpen(false) }}>
                 Cancel
               </Button>
               <Button type="submit" disabled={saving}>
@@ -860,8 +892,8 @@ export default function InvoicesPage() {
         />
       )}
 
-      {/* AI Reminder Draft */}
-      <Dialog open={reminderDialogOpen} onOpenChange={setReminderDialogOpen}>
+      {/* Local reminder draft */}
+      <Dialog open={reminderDialogOpen} onOpenChange={open => { if (!open) reminderRequest.current++; setReminderDialogOpen(open) }}>
         <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -872,6 +904,7 @@ export default function InvoicesPage() {
               Review and edit this message before sending it outside Amountly.
             </DialogDescription>
           </DialogHeader>
+          {!reminderDraft && <p role="status">Checking the balance and drafting a reminder…</p>}
           {reminderDraft && reminderInvoice && (
             <div className="space-y-4 py-2">
               <div className="rounded-lg border bg-primary/5 p-3">
@@ -900,12 +933,27 @@ export default function InvoicesPage() {
                 />
               </div>
               <div className="rounded-lg border p-3 text-sm text-muted-foreground">
-                Invoice {reminderInvoice.invoice_number} · {reminderInvoice.client?.name || 'No client'} · ${reminderInvoice.total.toFixed(2)}
+                Invoice {reminderInvoice.invoice_number} · {reminderInvoice.client?.name || 'No client'} · Due {new Intl.NumberFormat('en-US',{style:'currency',currency:reminderInvoice.currency, currencyDisplay:'code'}).format(reminderInvoice.balance_due!)}
               </div>
             </div>
           )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setReminderDialogOpen(false)}>
+            {reminderDraft && reminderInvoice && <Button type="button" onClick={async ()=>{
+              const request=reminderRequest.current
+              try {
+                const latest=await getInvoice(reminderInvoice.id)
+                if (request!==reminderRequest.current) return
+                if (!latest || latest.updated_at!==reminderInvoice.updated_at || latest.balance_due!==reminderInvoice.balance_due ||
+                    latest.status!==reminderInvoice.status || latest.currency!==reminderInvoice.currency || latest.client_id!==reminderInvoice.client_id) {
+                  setReminderDialogOpen(false)
+                  toast.error('The invoice changed. Generate a fresh draft.')
+                  return
+                }
+                await navigator.clipboard.writeText(reminderDraft.subject+'\n\n'+reminderDraft.body)
+                toast.success('Reminder copied')
+              } catch { toast.error('Unable to verify and copy the reminder.') }
+            }}>Copy reminder</Button>}
+            <Button type="button" variant="outline" onClick={() => { reminderRequest.current++; setReminderDialogOpen(false) }}>
               Close
             </Button>
           </DialogFooter>

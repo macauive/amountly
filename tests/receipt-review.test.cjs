@@ -26,8 +26,11 @@ test('receipt upload carries saved capture revision, supports ordinary files, an
     assert.equal(captured.url,'/api/receipts/upload');assert.equal(captured.body,selected)
     assert.equal(captured.headers['x-capture-id'],id);assert.equal(captured.headers['x-capture-revision'],'1')
     assert.equal(await uploadReceipt(selected,{id,revision:0}),path)
-    assert.deepEqual(Object.keys(captured.headers),['Content-Type'],'unsaved captures remain ordinary uploads')
+    assert.deepEqual(Object.keys(captured.headers),['Content-Type','x-upload-id'],'unsaved captures remain ordinary uploads')
+    const uploadId=captured.headers['x-upload-id']
+    assert.match(uploadId,/^[0-9a-f-]{36}$/)
     assert.equal(await uploadReceipt(selected),path)
+    assert.equal(captured.headers['x-upload-id'],uploadId)
     status=413;await assert.rejects(uploadReceipt(selected),/storage is full/)
     status=409;await assert.rejects(uploadReceipt(selected,{id,revision:1}),/capture changed/)
   } finally {global.fetch=originalFetch}

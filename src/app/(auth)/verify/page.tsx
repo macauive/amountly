@@ -37,15 +37,6 @@ function VerifyPageContent() {
   const verificationType = useMemo(() => getVerificationType(searchParams?.get('type') ?? null), [searchParams])
 
   useEffect(() => {
-    const emailFromQuery = searchParams?.get('email')
-    const storedEmail = typeof window !== 'undefined'
-      ? window.sessionStorage.getItem('pendingVerificationEmail')
-      : null
-
-    setEmail(emailFromQuery ?? storedEmail ?? '')
-  }, [searchParams])
-
-  useEffect(() => {
     if (!tokenHash || isAutoVerifying) return
 
     const run = async () => {
@@ -59,9 +50,7 @@ function VerifyPageContent() {
         return
       }
 
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.removeItem('pendingVerificationEmail')
-      }
+      setEmail('')
 
       router.replace(result.nextPath)
     }
@@ -89,9 +78,7 @@ function VerifyPageContent() {
       return
     }
 
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.removeItem('pendingVerificationEmail')
-    }
+    setEmail('')
 
     router.replace(result.nextPath)
   }

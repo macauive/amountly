@@ -35,12 +35,6 @@ export const schemas = {
     summary: z.string().max(2000),
   }).strict(),
   invoice_line: lineSchema,
-  invoice_reminder: z.object({
-    tone: z.enum(['friendly', 'firm']),
-    subject: z.string().max(2000),
-    body: z.string().max(2000),
-    reason: z.string().max(2000),
-  }).strict(),
   time_entry: z.object({
     date: optionalDate,
     start_time: optionalTime,
@@ -100,21 +94,14 @@ export const aiRequestSchema = z.object({
 const note = z.string().min(1).max(12000)
 const text = z.string().max(2000)
 const money = z.number().finite().min(0).max(99999999.99)
-const summaryRecord = z.object({
-  id: z.string().uuid(), label: text, amount: money.optional(),
-  date: z.string().max(40), status: z.string().max(40),
-  category: z.string().max(80).optional(), needsReceipt: z.boolean().optional(),
-}).strict()
+const aggregate = z.number().finite().min(-1e13).max(1e13)
+const count = z.number().int().min(0).max(10000000)
 export const payloadSchemas = {
   expense_capture: z.union([note, z.object({ merchant: text.optional(), description: text.optional(), notes: text.optional() }).strict()]),
   receipt_capture: note,
   invoice_line: note,
   contact_capture: note,
   time_entry: note,
-  invoice_reminder: z.object({
-    invoice_number: text, total: money, currency: z.string().length(3), due_date: z.string().max(40), status: z.string().max(40),
-    client: z.object({ name: text.optional(), contact_name: text.optional() }).strict(),
-  }).strict(),
   time_invoice_draft: z.object({
     fallbackRate: money,
     entries: z.array(z.object({
@@ -125,13 +112,10 @@ export const payloadSchemas = {
     }).strict()).max(8),
   }).strict(),
   dashboard_insights: z.object({
-    accountType: z.nativeEnum(AccountType), searchQuery: text,
-    bills: z.array(summaryRecord).max(100), expenses: z.array(summaryRecord).max(100),
-    workData: z.object({
-      invoices: z.array(summaryRecord).max(100), expenses: z.array(summaryRecord).max(100),
-      timeEntries: z.array(summaryRecord).max(100), vendorBills: z.array(summaryRecord).max(100),
-    }).strict(),
-    candidateHrefs: z.array(z.enum(aiRoutes)).max(6),
+    period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), currency: z.string().regex(/^[A-Z]{3}$/),
+    spending: aggregate, missingReceipts: count,
+    received: aggregate.optional(), outstanding: aggregate.optional(), overdueInvoices: count.optional(),
+    payable: aggregate.optional(), overdueBills: count.optional(),
   }).strict(),
 }
 

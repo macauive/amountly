@@ -10,11 +10,20 @@ export interface InvoiceFilters {
   organizationId?: string | null
 }
 
-export async function getInvoices(filters?: InvoiceFilters): Promise<Invoice[]> {
+export function getInvoices(filters?: InvoiceFilters): Promise<Invoice[]> {
+  return listInvoices(filters, false)
+}
+
+export function getOverviewInvoices(filters:InvoiceFilters) {
+  return listInvoices(filters, true)
+}
+
+async function listInvoices(filters:InvoiceFilters | undefined, summary:boolean):Promise<Invoice[]> {
   const supabase = getSupabaseClient()
-  let query = supabase
-    .from('invoices')
-    .select('*, client:clients(*), project:projects(*), time_links:invoice_time_links(time_entry_id,released_at)')
+  const table = supabase.from('invoices')
+  let query = (summary
+    ? table.select('id,status,total,currency,due_date')
+    : table.select('*, client:clients(*), project:projects(*), time_links:invoice_time_links(time_entry_id,released_at)'))
     .order('created_at', { ascending: false }).order('id')
 
   if (filters?.status) {
@@ -36,9 +45,15 @@ export async function getInvoices(filters?: InvoiceFilters): Promise<Invoice[]> 
     rows.push(...(data ?? []))
     if (!data || data.length < 200) break
   }
-  const payments = await getAllPayments()
+  const payments: InvoicePayment[] = []
+  for (let offset=0; offset<rows.length; offset+=100) {
+    payments.push(...await getAllPayments(rows.slice(offset,offset+100).map(row=>String(row.id)),summary))
+  }
   const grouped = new Map<string, InvoicePayment[]>()
-  for (const payment of payments) grouped.set(payment.invoice_id, [...(grouped.get(payment.invoice_id) ?? []), payment])
+  for (const payment of payments) {
+    if (!grouped.has(payment.invoice_id)) grouped.set(payment.invoice_id, [])
+    grouped.get(payment.invoice_id)!.push(payment)
+  }
   return rows.map(row => mapInvoice({ ...row, payments: grouped.get(String(row.id)) ?? [] }))
 }
 
@@ -70,10 +85,11 @@ export async function getLegacyPaidInvoices(): Promise<Invoice[]> {
 }
 
 
-async function getAllPayments(invoiceId?: string): Promise<InvoicePayment[]> {
+async function getAllPayments(invoiceId: string | string[], summary=false): Promise<InvoicePayment[]> {
   const rows: InvoicePayment[] = []
-  let query = getSupabaseClient().from('invoice_payments').select('id,invoice_id,amount,paid_on,method,reference,created_at,reversal:invoice_payment_reversals(id,reason,created_at)').order('id')
-  if (invoiceId) query = query.eq('invoice_id', invoiceId)
+  let query = getSupabaseClient().from('invoice_payments').select(summary ? 'id,invoice_id,amount,paid_on,reversal:invoice_payment_reversals(id)' :
+    'id,invoice_id,amount,paid_on,method,reference,created_at,reversal:invoice_payment_reversals(id,reason,created_at)').order('id')
+  query = Array.isArray(invoiceId) ? query.in('invoice_id', invoiceId) : query.eq('invoice_id', invoiceId)
   for (let offset = 0; ; offset += 200) {
     const { data, error } = await query.range(offset, offset + 199)
     if (error) throw new Error('Could not load payments. Please try again.')
@@ -124,7 +140,15 @@ export async function createInvoice(input: CreateInvoiceInput, lines: LineInput[
   return invoice
 }
 
-export async function invoiceAction(invoice: Invoice, action: 'issue' | 'delete' | 'cancel'): Promise<void> {
+export async function invoiceAction(invoice: Invoice, action: 'issue' | 'delete' | 'cancel', sender?: {name:string;email:string}): Promise<void> {
+  if (action === 'issue') {
+    if (!sender?.name.trim()) throw new Error('Enter a billing name.')
+    const {error} = await getSupabaseClient().rpc('issue_with_sender', {
+      p_id:invoice.id, p_expected_updated_at:invoice.updated_at, p_name:sender.name.trim(), p_email:sender.email.trim() || null
+    })
+    if (error) throw workflowError(error.code)
+    return
+  }
   const { error } = await getSupabaseClient().rpc('invoice_action', {
     p_id: invoice.id, p_action: action, p_expected_updated_at: invoice.updated_at,
   })

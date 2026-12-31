@@ -1,3 +1,4 @@
+import { readPages } from '@/services/read-pages'
 import { getSupabaseClient } from '@/lib/supabase'
 import type {
   Vendor,
@@ -27,14 +28,8 @@ function mapVendorBill(row: LegacyVendorBillRow): VendorBill {
 
 export async function getVendors(): Promise<Vendor[]> {
   const supabase = getSupabaseClient()
-  const { data, error } = await supabase
-    .from('vendors')
-    .select('*')
-    .is('archived_at',null)
-    .order('name', { ascending: true })
-
-  if (error) throw new Error(error.message)
-  return data as Vendor[]
+  const query = supabase.from('vendors').select('*').is('archived_at', null).order('name')
+  return readPages<Vendor>(query.order('id'))
 }
 
 export async function createVendor(input: CreateVendorInput): Promise<Vendor> {

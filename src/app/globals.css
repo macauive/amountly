@@ -77,21 +77,21 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
+    --background: 45 24% 96%;
     --foreground: 240 10% 3.9%;
     --card: 0 0% 100%;
     --card-foreground: 240 10% 3.9%;
     --popover: 0 0% 100%;
     --popover-foreground: 240 10% 3.9%;
-    --primary: 240 5.9% 10%;
+    --primary: 170 68% 23%;
     --primary-foreground: 0 0% 98%;
     --secondary: 240 4.8% 95.9%;
     --secondary-foreground: 240 5.9% 10%;
     --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
+    --muted-foreground: 190 10% 35%;
     --accent: 240 4.8% 95.9%;
     --accent-foreground: 240 5.9% 10%;
-    --destructive: 0 84.2% 60.2%;
+    --destructive: 355 73% 39%;
     --destructive-foreground: 0 0% 98%;
     --border: 240 5.9% 90%;
     --input: 240 5.9% 90%;
@@ -102,9 +102,9 @@
     --chart-3: 197 37% 24%;
     --chart-4: 43 74% 66%;
     --chart-5: 27 87% 67%;
-    --sidebar-background: 0 0% 98%;
+    --sidebar-background: 45 32% 99%;
     --sidebar-foreground: 240 5.3% 26.1%;
-    --sidebar-primary: 240 5.9% 10%;
+    --sidebar-primary: 170 68% 23%;
     --sidebar-primary-foreground: 0 0% 98%;
     --sidebar-accent: 240 4.8% 95.9%;
     --sidebar-accent-foreground: 240 5.9% 10%;
@@ -119,7 +119,7 @@
     --card-foreground: 0 0% 98%;
     --popover: 240 10% 3.9%;
     --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
+    --primary: 166 54% 68%;
     --primary-foreground: 240 5.9% 10%;
     --secondary: 240 3.7% 15.9%;
     --secondary-foreground: 0 0% 98%;
@@ -127,7 +127,7 @@
     --muted-foreground: 240 5% 64.9%;
     --accent: 240 3.7% 15.9%;
     --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
+    --destructive: 355 70% 42%;
     --destructive-foreground: 0 0% 98%;
     --border: 240 3.7% 15.9%;
     --input: 240 3.7% 15.9%;
@@ -172,4 +172,39 @@
   body {
     @apply bg-background text-foreground;
   }
+}
+
+@layer base {
+  :focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 3px; }
+  main h1 { letter-spacing: -0.035em; }
+  main td { font-variant-numeric: tabular-nums; }
+  main [data-slot="card"] { box-shadow: 0 1px 2px rgb(0 0 0 / 0.035); }
+}
+.dark .text-destructive { color: hsl(355 100% 79%); }
+@media (max-width: 639px) {
+  main > .p-6 { padding: 1rem; }
+  .record-summary { grid-template-columns: repeat(2, minmax(0,1fr)); gap: .5rem; }
+  .record-summary [data-slot="card"] { gap: .25rem; padding: .625rem 0; }
+  .record-summary [data-slot="card"] > div { padding: 0 .625rem; }
+  .record-summary .text-2xl { font-size: 1rem; line-height: 1.4; overflow-wrap:anywhere; }
+  .record-summary svg { display:none; }
+  .mobile-records, .mobile-records tbody { display:block; width:100%; }
+  .mobile-records thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+  .mobile-records tbody tr { display:grid; padding:.75rem 0; }
+  .mobile-records td { display:flex; gap:.75rem; align-items:baseline; justify-content:space-between; padding:.3rem 0; white-space:normal; text-align:right; max-width:none; overflow-wrap:anywhere; }
+  .mobile-records td[data-label]::before { content:attr(data-label); color:hsl(var(--muted-foreground)); font-size:.8125rem; flex:none; }
+  .mobile-records td > div { flex-wrap:wrap; min-width:0; }
+  .mobile-records td[data-label="Actions"] { display:block; text-align:left; }
+  .mobile-records td[data-label="Actions"] > div { justify-content:flex-start; }
+  .mobile-records button { min-height:40px; min-width:40px; }
+  .line-entry { grid-template-columns: repeat(10,minmax(0,1fr)); }
+  .line-entry > :first-child { grid-column:1/-1; }
+  .line-entry > :nth-child(2), .line-entry > :nth-child(3) { grid-column:span 3; }
+  .line-entry > :nth-child(4) { grid-column:span 2; overflow-wrap:anywhere; }
+  .line-entry > :last-child { grid-column:span 2; }
+}
+
+[role="dialog"] { scroll-padding-block: 1rem 7rem; }
+@media (min-width: 640px) {
+  [role="dialog"] { scroll-padding-bottom: 5rem; }
 }

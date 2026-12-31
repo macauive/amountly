@@ -56,17 +56,6 @@ const jsonSchemas = {
       reason: { type: 'string' },
     },
   },
-  invoice_reminder: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['tone', 'subject', 'body', 'reason'],
-    properties: {
-      tone: { type: 'string', enum: ['friendly', 'firm'] },
-      subject: { type: 'string' },
-      body: { type: 'string' },
-      reason: { type: 'string' },
-    },
-  },
   time_entry: {
     type: 'object',
     additionalProperties: false,
@@ -175,11 +164,10 @@ const taskInstructions: Record<keyof typeof schemas, string> = {
   expense_capture: 'Extract an expense record from the user note. Return empty strings for missing fields. Pick one category from the enum.',
   receipt_capture: 'Extract an expense record from pasted receipt text. Return empty strings for missing fields. Keep notes brief and do not include payment card data.',
   invoice_line: 'Turn the user note into one invoice or bill line. Infer quantity, rate, and amount when explicitly stated. Use 1 and 0 when missing.',
-  invoice_reminder: 'Draft a concise payment reminder from invoice metadata. Be polite, factual, and do not invent payment links or legal threats.',
   time_entry: 'Extract a time entry from the user note. Use YYYY-MM-DD and HH:mm. If no time is present, infer a reasonable block and explain it.',
   contact_capture: 'Extract client/contact fields from pasted text. Copy any [REDACTED_EMAIL_N], [REDACTED_PHONE_N], or [REDACTED_ADDRESS_N] placeholder exactly into its corresponding field; the server restores the original value. Never guess a redacted value. Return empty strings for missing fields.',
   time_invoice_draft: 'Draft invoice line items from unbilled time entries. Use only provided entries, rates, and client IDs. Limit to 8 lines.',
-  dashboard_insights: 'Generate dashboard next steps, a monthly summary, and optional search results from the provided financial records. Do not invent records. Use only href values that already appear in the provided candidate data.',
+  dashboard_insights: 'Explain these aggregates briefly using the supplied currency. Received, spending and missing receipts cover the selected month. Payable, outstanding and overdue counts are current across all dates. Omitted numbers are unknown. Avoid advice or invented comparisons. Return empty nextSteps and searchResults arrays.',
 }
 
 function getPayloadText(payload: unknown) {
@@ -260,6 +248,7 @@ export async function POST(request: Request) {
     const injectionReason = detectPromptInjection(payloadText)
     if (injectionReason) throw new AiHttpError(400, injectionReason)
 
+    if (!process.env.OPENAI_API_KEY) throw new AiHttpError(503, 'AI is temporarily unavailable')
     // A database lock makes this quota durable across concurrent server instances.
     // Fail closed if the migration is missing or the quota service is unavailable.
     const { data: allowed, error } = await supabase.rpc('consume_ai_quota')

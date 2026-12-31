@@ -10,6 +10,8 @@ end $$;
 
 -- A kept capture can point at its promoted, immutable original. Transfer bytes
 -- in one transaction so completing a capture never needs a second allocation.
+alter table amountly_files.receipts add column if not exists upload_id uuid;
+create unique index if not exists receipts_upload_owner on amountly_files.receipts(owner_id,upload_id) where upload_id is not null;
 create unique index if not exists receipts_path_owner on amountly_files.receipts(path,owner_id);
 do $$ begin
   if to_regclass('amountly_files.capture_drafts') is not null then
@@ -127,4 +129,35 @@ language sql security definer set search_path='' as $$
 $$;
 revoke all on function amountly_files.storage_budget_ready() from public;
 grant execute on function amountly_files.storage_budget_ready() to authenticated;
+
+-- A new direct upload is staged until the expense transaction commits. Keep
+-- the first attachment even after a replacement, archive or later correction.
+create table if not exists amountly_files.receipt_attachments (
+  path text primary key,
+  attached_at timestamptz not null default now()
+);
+alter table amountly_files.receipt_attachments enable row level security;
+revoke all on amountly_files.receipt_attachments from public, authenticated;
+create or replace function amountly_files.note_receipt_attachment() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  insert into amountly_files.receipt_attachments(path)
+    select path from amountly_files.receipts
+     where owner_id=new.user_id and path=new.receipt_path and upload_id is not null
+    on conflict do nothing;
+  return new;
+end $$;
+revoke all on function amountly_files.note_receipt_attachment() from public, authenticated;
+do $$ begin
+  if to_regclass('public.expenses') is not null then
+    drop trigger if exists record_receipt_attachment on public.expenses;
+    create trigger record_receipt_attachment after insert or update of receipt_path on public.expenses
+      for each row when (new.receipt_path is not null)
+      execute function amountly_files.note_receipt_attachment();
+    insert into amountly_files.receipt_attachments(path)
+      select r.path from amountly_files.receipts r join public.expenses e
+        on e.user_id=r.owner_id and e.receipt_path=r.path
+      where r.upload_id is not null on conflict do nothing;
+  end if;
+end $$;
 commit;

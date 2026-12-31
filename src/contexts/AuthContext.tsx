@@ -68,6 +68,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   })
 
   const supabase = getSupabaseClient()
+  const [locked, setLocked] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
   const authRevision = useRef(0)
 
   const fetchUserProfile = async (userId: string): Promise<User | null> => {
@@ -165,6 +167,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true
+    try { setLocked(localStorage.getItem('amountly.logoutPending') === '1') } catch { /* Storage may be unavailable. */ }
+    const syncLock = (event: StorageEvent) => {
+      if (event.key !== 'amountly.logoutPending') return
+      if (event.newValue === '1') setLocked(true)
+      else window.location.replace('/login')
+    }
+    if (typeof window !== 'undefined') window.addEventListener('storage', syncLock)
     let pending: ReturnType<typeof setTimeout> | undefined
     const initialRevision = authRevision.current
     void supabase.auth.getSession().then(({ data: { session } }) => {
@@ -195,7 +204,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     )
 
-    return () => { active = false; authRevision.current++; if (pending) clearTimeout(pending); subscription.unsubscribe() }
+    return () => { if (typeof window !== 'undefined') window.removeEventListener('storage', syncLock); active = false; authRevision.current++; if (pending) clearTimeout(pending); subscription.unsubscribe() }
   }, [])
 
   const getPostAuthPath = (user: User | null) => getRecoveryPath(user) ?? '/dashboard'
@@ -297,20 +306,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   const logout = async () => {
+    if (signingOut) return
     authRevision.current++
-    setState(prev => ({ ...prev, isLoading: true }))
-    await supabase.auth.signOut()
-    setState({
-      session: null,
-      supabaseUser: null,
-      user: null,
-      organization: null,
-      isLoading: false,
-      isAuthenticated: false,
-      isProfileReady: false,
-      recoveryPath: null,
-      error: null,
-    })
+    setLocked(true)
+    setSigningOut(true)
+    // Only a pending bit crosses tabs. Never persist identity or session data here.
+    try { localStorage.setItem('amountly.logoutPending', '1') } catch { /* Keep the in-memory lock. */ }
+    try {
+      const result = await supabase.auth.signOut()
+      if (result.error) {
+        const check = await supabase.auth.getSession()
+        if (check.error || check.data.session) return
+      }
+      try { localStorage.removeItem('amountly.logoutPending') } catch { /* Storage may be unavailable. */ }
+      window.location.replace('/login')
+    } catch {
+      // Keep all private content unmounted until the user can retry.
+    } finally { setSigningOut(false) }
   }
 
   const setAccountType = async (accountType: AccountType) => {
@@ -371,6 +383,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { data: { session } } = await supabase.auth.getSession()
     await bootstrapAuthState(session)
   }
+
+  if (locked) return <main className="mx-auto max-w-md space-y-4 px-6 py-24">
+    <h1 className="text-2xl font-semibold">Workspace locked</h1>
+    <p role="alert">{signingOut ? 'Signing out…' : 'Sign-out is unconfirmed. Check your connection and retry before leaving this device.'}</p>
+    <button type="button" className="rounded-lg bg-primary px-4 py-3 text-primary-foreground" disabled={signingOut} onClick={logout}>Retry sign-out</button>
+  </main>
 
   return (
     <AuthContext.Provider

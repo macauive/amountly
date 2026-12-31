@@ -1,9 +1,6 @@
-import { serverClient, nodeHeaders } from '@/lib/platform/server'
+import { reportClient } from '@/lib/platform/report-client'
 import { AiHttpError } from '@/lib/ai/server'
-import type { SupabaseClient } from '@supabase/supabase-js'
-import { createServerClient } from '@supabase/ssr'
 import type { NextApiRequest, NextApiResponse } from 'next'
-import { serializeCookieHeader } from '@supabase/ssr'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { InvoicePDF } from '@/components/InvoicePDF'
 import { mapInvoice } from '@/lib/invoice-records'
@@ -22,14 +19,7 @@ export default async function handler(request: NextApiRequest, response: NextApi
   try {
     // Use the user's cookie session and ordinary public key. Every query below
     // is subject to the same RLS as the browser; no privileged client is used.
-    const client = process.env.NEXT_PUBLIC_BACKEND === 'render'
-      ? await serverClient(nodeHeaders(request.headers)) as unknown as SupabaseClient
-      : createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-      cookies: {
-        getAll: () => Object.entries(request.cookies).map(([name,value])=>({name,value:value ?? ''})),
-        setAll: entries => { response.setHeader('Set-Cookie',entries.map(({name,value,options})=>serializeCookieHeader(name,value,options))) },
-      },
-    })
+    const client = await reportClient(request,response)
     const { data: identity, error: authError } = await client.auth.getUser()
     if (authError || !identity.user) return failure(401)
     const { data: invoice, error } = await client.from('invoices')
@@ -46,7 +36,7 @@ export default async function handler(request: NextApiRequest, response: NextApi
       payments.push(...(page.data ?? []))
       if (!page.data || page.data.length < 200) break
     }
-    const organization = invoice.organization_id
+    const organization = invoice.issued_snapshot?.sender ? {data:invoice.issued_snapshot.sender, error:null} : invoice.organization_id
       ? await client.from('organizations').select('name,email,address,city,state,zip_code').eq('id',invoice.organization_id).maybeSingle()
       : { data: null, error: null }
     if (organization.error) return failure(503)

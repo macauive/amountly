@@ -186,13 +186,15 @@ function ExpensesWorkspace() {
   }, [user?.id, user?.organization_id])
 
   useEffect(() => {
-    setStatusFilter(navigation.status); setSearch(navigation.filters.query)
+    setStatusFilter(navigation.status); if (navigation.filters.query) setSearch(navigation.filters.query)
     setStartDate(navigation.filters.start); setEndDate(navigation.filters.end)
     setCategoryFilter(navigation.filters.category); setReviewFilter(navigation.filters.review)
   }, [queryString])
   const updateFilters = (patch: Partial<Parameters<typeof expenseFilterHref>[0]>) => {
     const next={query:search,start:startDate,end:endDate,category:categoryFilter,status:statusFilter,review:reviewFilter,...patch}
-    const href=expenseFilterHref(next)
+    setSearch(next.query)
+    if (patch.query !== undefined && Object.keys(patch).length===1) return
+    const href=expenseFilterHref({...next,query:''})
     if(navigation.returnTo!=='/expenses') router.replace(href+(href.includes('?')?'&':'?')+'returnTo='+encodeURIComponent(navigation.returnTo),{scroll:false})
     else router.replace(href,{scroll:false})
   }
@@ -387,13 +389,13 @@ function ExpensesWorkspace() {
     if (navigation.captureId) {
       void getCaptureDrafts().then(drafts=>{const draft=drafts.find(d=>d.id===navigation.captureId);if(draft)void resumeCapture(draft);else setLinkError('This capture is unavailable. Choose one from the inbox.')}).catch(()=>setLinkError('Could not open this capture. Try again.'))
     }
-    if (navigation.expenseId || navigation.uploadReceipt) {
+    if (navigation.expenseId || navigation.uploadReceipt || navigation.create) {
       setLinkError(null)
       // Navigation cannot replace an in-flight or uncertain save.
       if (saving || reviewSaving || createAttempt.unknown || dialogOpen) {
         setLinkError('Finish or close the current expense before opening another.')
-      } else if (navigation.uploadReceipt) {
-        focusReceipt.current = true
+      } else if (navigation.uploadReceipt || navigation.create) {
+        focusReceipt.current = navigation.uploadReceipt
         openCreateDialog()
       } else {
         const expense = expenses.find(row => row.id.toLowerCase() === navigation.expenseId)
@@ -476,7 +478,13 @@ function ExpensesWorkspace() {
       }
 
       if (selectedExpense) {
-        await updateExpense(selectedExpense.id, expenseData, selectedExpense.updated_at)
+        await updateExpense(selectedExpense.id, {
+          ...expenseData,
+          merchant: expenseData.merchant ?? null,
+          description: expenseData.description ?? null,
+          project_id: expenseData.project_id ?? null,
+          notes: expenseData.notes ?? null,
+        }, selectedExpense.updated_at)
         if (!mounted.current) return
         toast.success('Expense updated')
       } else {
@@ -617,7 +625,7 @@ function ExpensesWorkspace() {
 
       {/* Summary Cards */}
       {linkError && <p className="text-sm text-destructive" role="alert">{linkError}</p>}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="record-summary grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium">Total Expenses</CardTitle>
@@ -651,8 +659,8 @@ function ExpensesWorkspace() {
 
       {navigation.returnTo!=='/expenses'&&<Link href={navigation.returnTo} className="text-sm underline">Back to results</Link>}
       <CaptureDraftInbox onResume={draft=>void resumeCapture(draft)} refreshKey={captureVersion}/>
-      <Card>
-        <CardHeader><CardTitle className="text-base">Find expenses</CardTitle></CardHeader>
+      <details className="rounded-xl border bg-card py-3" open={navigation.invalid || invalidDateRange || undefined}>
+        <summary className="cursor-pointer px-4 text-sm font-medium">Find expenses · {filteredExpenses.length} shown</summary>
         <CardContent className="space-y-3">
           <div className={`grid gap-3 sm:grid-cols-2 ${isSolo ? 'lg:grid-cols-3 xl:grid-cols-6' : 'lg:grid-cols-5'}`}>
             <div className="space-y-1"><Label htmlFor="expense_search">Merchant or description</Label><Input id="expense_search" maxLength={100} value={search} onChange={e => updateFilters({query:e.target.value.slice(0,100)})} placeholder="Search expenses" /></div>
@@ -665,7 +673,7 @@ function ExpensesWorkspace() {
           <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-muted-foreground" role="status">Showing {filteredExpenses.length} of {expenses.length} expenses. Summary totals include all expenses.</p><Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button></div>
           {invalidDateRange && <p className="text-sm text-destructive" role="alert">Choose valid dates with the end on or after the start.</p>}
         </CardContent>
-      </Card>
+      </details>
 
       {expenses.length === 0 ? (
         <Card>
@@ -688,7 +696,7 @@ function ExpensesWorkspace() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <Table>
+            <Table className="mobile-records">
               <TableHeader>
                 <TableRow>
                   <TableHead>Date</TableHead>
@@ -704,28 +712,28 @@ function ExpensesWorkspace() {
                 {filteredExpenses.length === 0 && <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No expenses match these filters.</TableCell></TableRow>}
                 {filteredExpenses.map((expense) => (
                   <TableRow key={expense.id}>
-                    <TableCell>
+                    <TableCell data-label="Date">
                       {formatDateOnly(expense.expense_date)}
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Category">
                       <Badge variant="outline">
                         {expenseCategoryLabels[expense.category]}
                       </Badge>
                     </TableCell>
-                    <TableCell>{expense.merchant || '-'}</TableCell>
-                    <TableCell className="max-w-xs truncate">
+                    <TableCell data-label="Merchant">{expense.merchant || '-'}</TableCell>
+                    <TableCell data-label="Description" className="max-w-xs truncate">
                       {expense.description || '-'}
                     </TableCell>
-                    <TableCell className="text-right font-medium">
+                    <TableCell data-label="Amount" className="text-right font-medium">
                       {formatExpenseAmount(expense.amount, expense.currency)}
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Status">
                       <Badge variant={getStatusVariant(expense.status)}>
                         {expenseStatusLabels[expense.status]}
                       </Badge>
                       {isSolo && (expense.reviewed_at || ['DRAFT', 'REJECTED'].includes(expense.status)) && <Badge variant={expense.reviewed_at ? 'secondary' : 'outline'} className="ml-1">{expense.reviewed_at ? 'Reviewed' : 'Needs review'}</Badge>}
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell data-label="Actions" className="text-right">
                       <Button variant="ghost" size="sm" onClick={()=>setHistoryId(expense.id)}>History</Button>
                       {(expense.receipt_path || expense.receipt_url) && <Button variant="ghost" size="sm" onClick={()=>openEditDialog(expense)}>Receipt</Button>}
                       {canReviewSavedExpense(expense) && <Button variant="outline" size="sm" disabled={reviewActionDisabled} onClick={() => requestExpenseReview(expense)}>{expense.reviewed_at ? 'Clear review' : 'Mark reviewed'}</Button>}

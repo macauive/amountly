@@ -41,6 +41,7 @@ export default function InvoiceDetailPage() {
   const [paymentOpen, setPaymentOpen] = useState(false)
   const [correctionId, setCorrectionId] = useState<string | null>(null)
   const [legacyReviewOpen, setLegacyReviewOpen] = useState(false)
+  const [sender,setSender] = useState({name:'',email:''})
   const [confirmAction, setConfirmAction] = useState<'issue' | 'cancel' | null>(null)
   const paymentCapture = useCreateAttempt<{ invoiceId: string; payment: Omit<InvoicePayment, 'id' | 'invoice_id' | 'created_at'> }>()
   const pendingPayment = paymentCapture.input?.payment
@@ -58,7 +59,7 @@ export default function InvoiceDetailPage() {
     if (!invoice || !confirmAction || busy) return
     setBusy(true)
     try {
-      await invoiceAction(invoice, confirmAction)
+      await invoiceAction(invoice, confirmAction, sender)
       toast.success(confirmAction === 'issue' ? 'Invoice issued. No email was sent.' : 'Invoice cancelled; its history is preserved.')
       setConfirmAction(null)
       await load()
@@ -104,6 +105,7 @@ export default function InvoiceDetailPage() {
     {invoice.status === InvoiceStatus.paid && payments.length === 0 && <p className="rounded-md border p-3 text-sm">This invoice was previously marked paid. No payment history was recorded; it is excluded from the new cash-received totals.</p>}
     <div className="flex flex-wrap gap-2">
       {invoice.status === InvoiceStatus.draft && canEdit && !invoice.time_links?.length && <Button variant="outline" asChild><Link href={`/invoices?edit=${invoice.id}`}>Edit draft</Link></Button>}
+      {invoice.status !== InvoiceStatus.draft && <Button asChild variant="outline"><a href={`/api/invoices/${invoice.id}/pdf`} download>Download PDF</a></Button>}
       {invoice.status === InvoiceStatus.draft && canSend && <Button disabled={busy} onClick={() => setConfirmAction('issue')}>Issue invoice</Button>}
       {outstanding && canRecord && <Button onClick={() => setPaymentOpen(true)}>Record payment</Button>}
       {invoice.status === InvoiceStatus.paid && payments.length === 0 && canRecord && <Button onClick={() => setLegacyReviewOpen(true)}>Review historical payment</Button>}
@@ -134,6 +136,15 @@ export default function InvoiceDetailPage() {
         <Button type="submit" disabled={busy}>{busy ? 'Saving…' : paymentCapture.unknown ? 'Retry original payment' : 'Save payment'}</Button>
       </form>
     </DialogContent></Dialog>
-    <Dialog open={!!confirmAction} onOpenChange={open => { if (!open && !busy) setConfirmAction(null) }}><DialogContent><DialogHeader><DialogTitle>{confirmAction === 'issue' ? 'Issue this invoice?' : 'Cancel this invoice?'}</DialogTitle><DialogDescription>{confirmAction === 'issue' ? 'Check the client, dates, and totals. Issuing locks these details. You will still need to send the invoice to your client.' : 'This preserves the invoice and its history, and removes it from outstanding balances.'}</DialogDescription></DialogHeader><Button disabled={busy} onClick={applyAction}>{busy ? 'Saving…' : 'Confirm'}</Button></DialogContent></Dialog>
+    <Dialog open={!!confirmAction} onOpenChange={open => { if (!open && !busy) setConfirmAction(null) }}><DialogContent><DialogHeader><DialogTitle>{confirmAction === 'issue' ? 'Issue this invoice?' : 'Cancel this invoice?'}</DialogTitle><DialogDescription>{confirmAction === 'issue' ? 'Check the client, dates, and totals. Issuing locks these details. You will still need to send the invoice to your client.' : 'This preserves the invoice and its history, and removes it from outstanding balances.'}</DialogDescription></DialogHeader>
+      <form className="space-y-4" onSubmit={e=>{e.preventDefault();void applyAction()}}>
+        {confirmAction==='issue' && <>
+          <p className="text-sm">These public sender details will appear on the PDF and stay fixed after issue.</p>
+          <Label htmlFor="sender-name">Billing name</Label>
+          <Input id="sender-name" required maxLength={120} value={sender.name} onChange={e=>setSender({...sender,name:e.target.value})}/>
+          <Label htmlFor="sender-email">Public email (optional)</Label>
+          <Input id="sender-email" type="email" maxLength={254} value={sender.email} onChange={e=>setSender({...sender,email:e.target.value})}/>
+        </>}
+        <Button type="submit" disabled={busy || (confirmAction==='issue' && !sender.name.trim())}>{busy ? 'Saving…' : 'Confirm'}</Button></form></DialogContent></Dialog>
   </div>
 }

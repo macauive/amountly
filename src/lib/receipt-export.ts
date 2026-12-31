@@ -1,16 +1,18 @@
 // Server-only receipt reads. No service key or caller-supplied URL is used.
 import { Pool } from 'pg'
-import type { SupabaseClient } from '@supabase/supabase-js'
+import type { reportClient } from '@/lib/platform/report-client'
 import { requiredSecret } from '@/lib/platform/config'
 import { packetLimits, PacketLimitError, type ReceiptReader } from '@/lib/accountant-packet'
 
 let pool:Pool|undefined
-export async function withReceiptReader<T>(identity:{id:string;email:string},client:SupabaseClient,deadline:number,work:(reader:ReceiptReader)=>Promise<T>) {
+export async function withReceiptReader<T>(identity:{id:string;email:string},client:Awaited<ReturnType<typeof reportClient>>,deadline:number,work:(reader:ReceiptReader)=>Promise<T>) {
   const checkTime = () => { if (Date.now() > deadline) throw new Error('Receipt export timed out') }
   if (process.env.NEXT_PUBLIC_BACKEND !== 'render') {
+    const storage=client.storage
+    if (!storage) throw new Error('Receipt storage unavailable')
     return work(async path=>{
       checkTime()
-      const {data,error} = await client.storage.from('receipts').download(path)
+      const {data,error} = await storage.from('receipts').download(path)
       checkTime()
       if (error) {
         // Only a confirmed missing object is an index entry. Denial or a storage
