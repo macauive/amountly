@@ -1,31 +1,11 @@
 // Server-only receipt reads. No service key or caller-supplied URL is used.
 import { Pool } from 'pg'
-import type { reportClient } from '@/lib/platform/report-client'
 import { requiredSecret } from '@/lib/platform/config'
-import { packetLimits, PacketLimitError, type ReceiptReader } from '@/lib/accountant-packet'
+import { type ReceiptReader } from '@/lib/accountant-packet'
 
 let pool:Pool|undefined
-export async function withReceiptReader<T>(identity:{id:string;email:string},client:Awaited<ReturnType<typeof reportClient>>,deadline:number,work:(reader:ReceiptReader)=>Promise<T>) {
+export async function withReceiptReader<T>(identity:{id:string;email:string},deadline:number,work:(reader:ReceiptReader)=>Promise<T>) {
   const checkTime = () => { if (Date.now() > deadline) throw new Error('Receipt export timed out') }
-  if (process.env.NEXT_PUBLIC_BACKEND !== 'render') {
-    const storage=client.storage
-    if (!storage) throw new Error('Receipt storage unavailable')
-    return work(async path=>{
-      checkTime()
-      const {data,error} = await storage.from('receipts').download(path)
-      checkTime()
-      if (error) {
-        // Only a confirmed missing object is an index entry. Denial or a storage
-        // outage must not silently produce a seemingly complete export.
-        const status = 'statusCode' in error ? String(error.statusCode) : ''
-        if (status === '404') return null
-        throw new Error('Receipt storage unavailable')
-      }
-      if (!data) throw new Error('Receipt storage unavailable')
-      if (data.size > packetLimits.fileBytes) throw new PacketLimitError()
-      return {bytes:new Uint8Array(await data.arrayBuffer()),mime:data.type}
-    })
-  }
   checkTime()
   pool ??= new Pool({connectionString:requiredSecret('DATA_DATABASE_URL'),max:1,connectionTimeoutMillis:10000})
   const connection = await pool.connect()

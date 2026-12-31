@@ -1,4 +1,4 @@
-import { PostgrestClient } from '@supabase/postgrest-js'
+import { createDataClient } from '@/lib/platform/data'
 import { SignJWT } from 'jose'
 import { getAuth, authPool } from '@/lib/platform/auth'
 import { appOrigin, requiredSecret } from '@/lib/platform/config'
@@ -44,9 +44,10 @@ export async function serverClient(headers: Headers) {
 // Identity must come from validated session/OAuth state, never tool arguments.
 export async function clientForIdentity(identity: { id: string; email: string }) {
   const token = await identityToken(identity)
-  const client = new PostgrestClient(privateDataOrigin, {
-    headers: { Authorization: `Bearer ${token}` },
-    fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(15000), cache: 'no-store' }),
+  const client = createDataClient((path, init) => {
+    const headers = new Headers(init.headers)
+    headers.set('Authorization', `Bearer ${token}`)
+    return fetch(`${privateDataOrigin}/${path}`, { ...init, headers, signal: AbortSignal.timeout(15000) })
   })
   return Object.assign(client, { auth: { getUser: async () => ({ data: { user: identity }, error: null }) } })
 }

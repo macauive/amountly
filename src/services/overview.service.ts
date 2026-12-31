@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import { z } from 'zod/v3'
 import { ExpenseStatus } from '@/types/enums'
 
@@ -16,7 +16,7 @@ const summaries = {
   bills:z.object({currency,payable:amount,overdueBills:count}).strict(),
 }
 async function readTotals<T extends {currency:string}>(domain:keyof typeof summaries, today:string, schema:z.ZodType<T>) {
-  const {data,error} = await getSupabaseClient().rpc('overview_totals',{p_domain:domain,p_today:z.string().date().parse(today)})
+  const {data,error} = await getBrowserClient().rpc('overview_totals',{p_domain:domain,p_today:z.string().date().parse(today)})
   if (error) throw new Error('Overview unavailable')
   const rows = z.array(schema).parse(data)
   if (new Set(rows.map(row=>row.currency)).size!==rows.length) throw new Error('Duplicate currency totals')

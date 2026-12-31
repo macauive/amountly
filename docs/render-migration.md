@@ -1,6 +1,6 @@
 # Full Render migration
 
-Updated October 7, 2026. The user authorized moving Amountly web, database,
+Cutover recorded October 7, 2026. The architecture section reflects the Render-only web app. The user authorized moving Amountly web, database,
 authentication and receipts off hosted Vercel/Supabase to Render. Production
 now runs on Render at `https://amountly.app`, including the final database,
 authentication and private receipt storage. Both custom domains have valid TLS. Deployment branch: `main`; the Render migration began from baseline `1609b6a` on `codex/render-hosting`.
@@ -19,13 +19,11 @@ authentication and private receipt storage. Both custom domains have valid TLS. 
   remain intact. API routes constrain tables/RPCs, payloads and response sizes.
 - Receipt bytes live in private PostgreSQL storage, with owner policies, generated
   paths, MIME signature checks and a 10 MB limit. No persistent disk is needed.
-- Proton SMTP submission uses `info@macdigital.ai`, mandatory STARTTLS and a
-  dedicated token. Sign-up verification and password reset require working SMTP;
-  verification is never disabled to bypass a mail configuration failure.
-- `NEXT_PUBLIC_BACKEND=render` selects this stack at build time. Legacy Supabase
-  code is retained for the existing deployment and rollback. The Docker build
-  excludes local environment files and uses no hosted Supabase credentials.
-- `GET /api/health` checks the auth schema and PostgREST readiness in Render mode;
+- Sign-up verification and password recovery use the [auth email service](auth-email-resend.md).
+- Render is the only web backend. The Dockerfile and the local server use the
+  same code. Browser requests use the same-origin data API and HttpOnly cookies.
+  Roll back to a compatible Render image while preserving PostgreSQL writes.
+- `GET /api/health` checks the auth schema and PostgREST readiness and
   it returns only generic status with no-store headers.
 
 ## Protected backup and rehearsal evidence
@@ -38,8 +36,7 @@ The backup restored into isolated local databases. All 36 application/private
 tables matched by row count and canonical row digest. Nine account IDs and
 bcrypt password hashes were imported and compared without printing their values.
 No sessions were copied: existing users must sign in again after cutover.
-Verified email, banned and disabled status are preserved. Unsupported providers,
-MFA factors, or password formats make the importer fail closed.
+Verified email, banned and disabled status are preserved. The one-time import utility was retired after migration. Existing bcrypt hashes still verify through Better Auth.
 
 Both the rehearsal and final frozen source inventories contained no Storage
 objects; there were no existing receipt files to transfer.

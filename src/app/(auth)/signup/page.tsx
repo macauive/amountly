@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { usesRenderBackend } from '@/lib/platform/config'
 import { z } from 'zod/v3'
 import { useAuth } from '@/contexts/AuthContext'
 import { Button } from '@/components/ui/button'
@@ -18,7 +17,7 @@ const signUpSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters'),
   email: z.string().email('Please enter a valid email'),
   password: z.string()
-    .min(usesRenderBackend ? 12 : 8, `Password must be at least ${usesRenderBackend ? 12 : 8} characters`)
+    .min(12, 'Password must be at least 12 characters')
     .regex(/[a-z]/, 'Password must include a lowercase letter')
     .regex(/[A-Z]/, 'Password must include an uppercase letter')
     .regex(/[0-9]/, 'Password must include a number'),
@@ -96,7 +95,7 @@ export default function SignUpPage() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="password">Password</Label>
-            <p className="text-sm text-muted-foreground">Use {usesRenderBackend ? 12 : 8} or more characters with uppercase and lowercase letters and a number.</p>
+            <p className="text-sm text-muted-foreground">Use 12 or more characters with uppercase and lowercase letters and a number.</p>
             <Input
               id="password"
               type="password"
@@ -131,7 +130,7 @@ export default function SignUpPage() {
               Sign in
             </Link>
           </p>
-          {usesRenderBackend && error && (
+          {error && (
             <Link href="/reset-password" className="text-sm text-primary hover:underline">Reset your password</Link>
           )}
         </CardFooter>

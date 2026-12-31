@@ -6,7 +6,6 @@ import { ReceiptDocument } from '@/components/ReceiptDocument'
 import { CaptureDraftInbox } from '@/components/CaptureDraftInbox'
 import { captureFieldsSchema, type CaptureDraft } from '@/lib/capture-drafts'
 import { keepCapture, getCaptureFile, getCaptureDrafts, discardCapture } from '@/services/capture-drafts.service'
-import { usesRenderBackend } from '@/lib/platform/config'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
 import { getExpenses, createExpense, updateExpense, archiveExpense, uploadReceipt } from '@/services/expenses.service'
@@ -925,7 +924,7 @@ function ExpensesWorkspace() {
               <Button type="button" variant="outline" disabled={saving || reviewSaving || captureBusy} onClick={() => { closeExpenseDialog(); if (createAttempt.unknown) void loadData() }}>
                 {readOnlyExpense ? 'Close' : createAttempt.unknown ? 'Close and review list' : 'Cancel'}
               </Button>
-              {!selectedExpense&&usesRenderBackend&&<Button type="button" variant="outline" disabled={saving||reviewSaving||captureBusy||!!extracting||createAttempt.unknown} onClick={()=>void keepForLater()}>{captureBusy?'Keeping…':'Keep for later'}</Button>}
+              {!selectedExpense&&<Button type="button" variant="outline" disabled={saving||reviewSaving||captureBusy||!!extracting||createAttempt.unknown} onClick={()=>void keepForLater()}>{captureBusy?'Keeping…':'Keep for later'}</Button>}
               {!readOnlyExpense && <Button type="submit" disabled={saving || reviewSaving || captureBusy || !!extracting || (!createAttempt.unknown && !!(receiptFileResult || captureExtracted) && !receiptReviewed)}>
                 {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 {createAttempt.unknown ? 'Retry original save' : selectedExpense ? 'Save Changes' : 'Add Expense'}

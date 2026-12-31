@@ -36,7 +36,7 @@ test('actual DCR provider supports Codex native PKCE, grant attribution and rota
     }},
     '@/lib/ai/server':{AiHttpError:BoundaryError},
   }
-  const load=loadApp(overrides,{AMOUNTLY_APP_ORIGIN:origin,NEXT_PUBLIC_BACKEND:'render',AMOUNTLY_CHATGPT:'enabled',AMOUNTLY_CHATGPT_DCR:'enabled',NODE_ENV:'production'})
+  const load=loadApp(overrides,{AMOUNTLY_APP_ORIGIN:origin,AMOUNTLY_CHATGPT:'enabled',AMOUNTLY_CHATGPT_DCR:'enabled',NODE_ENV:'production'})
   const redirect=load('src/lib/chatgpt/redirect.ts')
   const provider=oauthProvider(load('src/lib/chatgpt/oauth.ts').oauthOptions())
   for(const model of Object.keys(getAuthTables({plugins:[provider]}))) store[model]=[]

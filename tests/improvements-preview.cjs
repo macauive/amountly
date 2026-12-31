@@ -10,7 +10,7 @@ const next=require('next')
 const origin='http://127.0.0.1:4174'
 if(process.env.NODE_ENV==='production'||fs.existsSync('.env.local')||fs.existsSync('.env'))throw Error('Run preview in an isolated copy without environment files.')
 for(const key of Object.keys(process.env))if(/(?:SECRET|KEY|DATABASE_URL|SMTP|TOKEN)/.test(key))delete process.env[key]
-process.env.NODE_ENV='development';process.env.NEXT_PUBLIC_BACKEND='render';process.env.AMOUNTLY_APP_ORIGIN=origin
+process.env.NODE_ENV='development';process.env.AMOUNTLY_APP_ORIGIN=origin
 const bin=execFileSync('pg_config',['--bindir'],{encoding:'utf8'}).trim()
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'amt-preview-')),socket=fs.mkdtempSync('/private/tmp/amt-preview-sock-'),data=path.join(root,'data')
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,owner=id(1)
@@ -54,7 +54,7 @@ async function main(){
  const readPreview=require('./preview-reads.cjs')(sql,owner,tables)
  const {AiHttpError}=appLoader()('src/lib/ai/server.ts')
  const validator=appLoader({'./server':{AiHttpError}})('src/lib/ai/receipt-file.ts')
- const route=appLoader({'pg':{Pool:OwnedPool},'@/lib/ai/receipt-file':validator,'@/lib/ai/server':{AiHttpError},'@/lib/platform/server':{requireIdentity:async()=>({id:owner,email:profile.email}),validateOrigin:headers=>{const o=headers.get('origin');if(o&&![origin,'http://localhost:4174'].includes(o))throw new AiHttpError(403,'Denied')} }},{NEXT_PUBLIC_BACKEND:'render',DATA_DATABASE_URL:'local-only-fixture'})('src/app/api/capture-drafts/route.ts')
+ const route=appLoader({'pg':{Pool:OwnedPool},'@/lib/ai/receipt-file':validator,'@/lib/ai/server':{AiHttpError},'@/lib/platform/server':{requireIdentity:async()=>({id:owner,email:profile.email}),validateOrigin:headers=>{const o=headers.get('origin');if(o&&![origin,'http://localhost:4174'].includes(o))throw new AiHttpError(403,'Denied')} }},{DATA_DATABASE_URL:'local-only-fixture'})('src/app/api/capture-drafts/route.ts')
  const svg=Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="680" height="860"><rect width="680" height="860" fill="#fffaf0"/><g fill="#182d27" font-family="Arial"><text x="70" y="100" font-size="34">PAPER STUDIO</text><text x="70" y="160" font-size="20">SAMPLE RECEIPT - NOT REAL FINANCIAL DATA</text><text x="70" y="220" font-size="22">2026-10-01</text><text x="70" y="320" font-size="24">Notebooks and postage</text><text x="70" y="410" font-size="24">Subtotal USD 54.00</text><text x="70" y="460" font-size="24">Tax USD 4.20</text><text x="70" y="560" font-size="36">PAID TOTAL USD 58.20</text><text x="70" y="720" font-size="22">Keep this original for your records.</text></g></svg>`)
  const png=await sharp(svg).png().toBuffer();const pdf=pdfReceipt()
  originals.set(`${owner}/${id(80)}.png`,{bytes:png,type:'image/png'});originals.set(`${owner}/${id(81)}.png`,{bytes:png,type:'image/png'});originals.set(`${owner}/${id(82)}.pdf`,{bytes:pdf,type:'application/pdf'})

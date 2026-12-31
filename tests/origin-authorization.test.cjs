@@ -12,7 +12,7 @@ test('cookie-authenticated writes require the Amountly origin regardless of Auth
       }) } }),
       authPool: () => ({ query: async () => ({ rows: [{ is_active: true }] }) }),
     },
-  }, { NEXT_PUBLIC_BACKEND: 'render', AMOUNTLY_APP_ORIGIN: origin,
+  }, { AMOUNTLY_APP_ORIGIN: origin,
     POSTGREST_JWT_SECRET: require('node:crypto').randomBytes(32).toString('hex') })
   const { PATCH } = load('src/app/api/data/[...path]/route.ts')
   function change(headers) {

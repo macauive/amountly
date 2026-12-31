@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { periodSchema } from '@/lib/financial-review/contracts'
 import type { FinancialReview as Review } from '@/lib/financial-review/calculate'
 import { demoPeriod } from '@/lib/financial-review/fixtures'
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import type { Period } from '@/lib/financial-review/contracts'
@@ -26,9 +26,8 @@ export function FinancialReview({ synthetic = false }: { synthetic?: boolean }) 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       if (!synthetic) {
-        const { data } = await getSupabaseClient().auth.getSession()
+        const { data } = await getBrowserClient().auth.getSession()
         if (!data.session) throw new Error('Sign in to review your finances.')
-        if (data.session.access_token) headers.Authorization = `Bearer ${data.session.access_token}`
       }
       const response = await fetch('/api/financial-review', { method: 'POST', headers, body: JSON.stringify(selectedPeriod), cache: 'no-store' })
       if (!response.ok) throw new Error(response.status === 404 ? 'Financial review is not enabled yet.' : 'Could not load the review. Check your dates and access, then try again.')

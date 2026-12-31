@@ -31,7 +31,7 @@ Fix: verify identity on the server before body processing/provider invocation; a
 
 ### 2. High: database invoice permissions exceed advertised member/contractor permissions
 
-Evidence: [invoice policies](./supabase/migrations/010_update_rls_for_personal_accounts.sql#L133), [role capabilities](./src/lib/capabilities.ts#L89). Migration 019 does not replace these invoice policies.
+Evidence: [invoice policies](./db/migrations/010_update_rls_for_personal_accounts.sql#L133), [role capabilities](./src/lib/capabilities.ts#L89). Migration 019 does not replace these invoice policies.
 
 Invoice read/create/update/delete policies authorize organization membership without checking role. The frontend denies invoice management to members and denies editing/deleting to contractors. Those UI restrictions can be bypassed through direct authenticated database API calls under the checked-in policies. Similar membership-only policies apply to clients and projects.
 
@@ -74,7 +74,7 @@ Fix: fetch the complete invoice before editing and save header, lines, and deriv
 
 ### 6. High functional impact: generated invoice numbers collide across customers
 
-Evidence: [number generator](./src/services/invoices.service.ts#L238), [global unique constraint](./supabase/migrations/001_create_core_tables.sql#L179).
+Evidence: [number generator](./src/services/invoices.service.ts#L238), [global unique constraint](./db/migrations/001_create_core_tables.sql#L179).
 
 The browser generates a number from the count of invoices visible under RLS, but the database requires `invoice_number` to be globally unique. Two new accounts both generate `INV-2026-0001`; the second insert conflicts. Concurrent creation and deletion also make count-based numbering unreliable. The existing database sequence is bypassed because the UI normally supplies a number.
 

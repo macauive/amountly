@@ -1,5 +1,4 @@
 -- Verify and fix RLS policies for organizations table
--- Run this in Supabase SQL Editor to diagnose and fix the RLS issue
 
 -- Step 1: Check if RLS is enabled on organizations table
 SELECT tablename, rowsecurity

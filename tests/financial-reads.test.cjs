@@ -10,7 +10,7 @@ const row=n=>({
 function harness(data,error=null) {
   const calls=[]
   const client={rpc(name,args){calls.push({name,...args});return Promise.resolve({data,error})}}
-  const load=loadApp({'@/lib/supabase':{getSupabaseClient:()=>client}})
+  const load=loadApp({'@/lib/platform/browser':{getBrowserClient:()=>client}})
   return {calls,...load('src/services/record-search.service.ts'),...load('src/services/overview.service.ts')}
 }
 
@@ -59,7 +59,7 @@ test('Render proxy accepts read RPCs only via POST and keeps report and review b
   const load=loadApp({'@/lib/platform/server':{
     privateDataOrigin:'http://127.0.0.1:3001',identityToken:async()=>'',requireIdentity:async()=>({id:row(1).id}),
     validateOrigin:(headers,mutating)=>{assert.equal(headers.get('origin'),origin);assert.equal(mutating,true)},
-  }},{NEXT_PUBLIC_BACKEND:'render'})
+  }},{})
   const route=load('src/app/api/data/[...path]/route.ts')
   function call(name,method) {
     const request=new Request(origin+'/api/data/rpc/'+name,{method,headers:{Origin:origin,'Content-Type':'application/json'},body:method==='POST'?'{}':undefined})

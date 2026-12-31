@@ -22,9 +22,8 @@ import {
 } from '@/components/ui/select'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppState } from '@/contexts/AppStateContext'
-import { usesRenderBackend } from '@/lib/platform/config'
 import { changeRenderPassword } from '@/lib/platform/browser'
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import { Capability } from '@/types/enums'
 
 import { escapeCsvValue } from '@/lib/csv'
@@ -65,7 +64,7 @@ import { supportedReceiptCurrencies as CURRENCIES } from '@/lib/ai/receipt-contr
 export default function SettingsPage() {
   const { user, organization, refreshUser } = useAuth()
   const { hasCapability } = useAppState()
-  const supabase = getSupabaseClient()
+  const db = getBrowserClient()
 
   // ── Profile ──
   const [profile, setProfile] = useState({ name: '', phone: '', timezone: '' })
@@ -156,7 +155,7 @@ export default function SettingsPage() {
     if (!user) return
     setSavingProfile(true)
     try {
-      const { error } = await supabase
+      const { error } = await db
         .from('users')
         .update({ name: profile.name, phone: profile.phone || null, timezone: profile.timezone || null })
         .eq('id', user.id)
@@ -172,10 +171,10 @@ export default function SettingsPage() {
 
   const handleChangePassword = async () => {
     if (pwd.newPassword !== pwd.confirm) { toast.error('Passwords do not match'); return }
-    if (pwd.newPassword.length < (usesRenderBackend ? 12 : 8)) { toast.error(`Password must be at least ${usesRenderBackend ? 12 : 8} characters`); return }
+    if (pwd.newPassword.length < 12) { toast.error(`Password must be at least 12 characters`); return }
     setSavingPwd(true)
     try {
-      const { error } = await (usesRenderBackend ? changeRenderPassword(pwd.currentPassword, pwd.newPassword) : supabase.auth.updateUser({ password: pwd.newPassword }))
+      const { error } = await changeRenderPassword(pwd.currentPassword, pwd.newPassword)
       if (error) throw new Error('Could not save these settings. Check the fields and your access.')
       setPwd({ currentPassword: '', newPassword: '', confirm: '' })
       toast.success('Password updated')
@@ -190,7 +189,7 @@ export default function SettingsPage() {
     if (!organization) return
     setSavingOrg(true)
     try {
-      const { error } = await supabase
+      const { error } = await db
         .from('organizations')
         .update({
           name: org.name,
@@ -218,7 +217,7 @@ export default function SettingsPage() {
     if (!user) return
     setSavingTax(true)
     try {
-      const { error } = await supabase.rpc('set_own_preferences', { p_patch: {
+      const { error } = await db.rpc('set_own_preferences', { p_patch: {
         default_tax_rate: Number(taxPrefs.default_tax_rate),
         fiscal_year_start: Number(taxPrefs.fiscal_year_start),
         default_currency: taxPrefs.default_currency,
@@ -240,7 +239,7 @@ export default function SettingsPage() {
     if (!user) return
     setSavingNotif(true)
     try {
-      const { error } = await supabase.rpc('set_own_preferences',{ p_patch:{notifications:notifPrefs} })
+      const { error } = await db.rpc('set_own_preferences',{ p_patch:{notifications:notifPrefs} })
       if (error) throw new Error('Could not save these settings. Check the fields and your access.')
       await refreshUser()
       toast.success('Notification preferences saved')
@@ -385,13 +384,13 @@ export default function SettingsPage() {
             <CardContent className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
-                  {usesRenderBackend && <div className="space-y-2"><Label htmlFor="current-password">Current password</Label><Input id="current-password" type="password" autoComplete="current-password" value={pwd.currentPassword} onChange={e => setPwd(p => ({ ...p, currentPassword: e.target.value }))} /></div>}
+                  <div className="space-y-2"><Label htmlFor="current-password">Current password</Label><Input id="current-password" type="password" autoComplete="current-password" value={pwd.currentPassword} onChange={e => setPwd(p => ({ ...p, currentPassword: e.target.value }))} /></div>
                   <Label>New Password</Label>
                   <Input
                     type="password"
                     value={pwd.newPassword}
                     onChange={(e) => setPwd((p) => ({ ...p, newPassword: e.target.value }))}
-                    placeholder={usesRenderBackend ? "Minimum 12 characters" : "Minimum 8 characters"}
+                    placeholder="Minimum 12 characters"
                   />
                 </div>
                 <div className="space-y-2">
@@ -582,8 +581,7 @@ export default function SettingsPage() {
 
         {/* ── Integrations ── */}
         <TabsContent value="integrations" className="mt-6">
-          {process.env.NEXT_PUBLIC_BACKEND === 'render' && <Card className="mb-4"><CardHeader><CardTitle>ChatGPT</CardTitle><CardDescription>Review permitted financial records through a read-only connection.</CardDescription></CardHeader><CardContent><a href="/chatgpt/connections" className="underline">Manage ChatGPT access</a><p className="mt-2 text-sm text-muted-foreground">Start linking from ChatGPT. Amountly keeps its account and organization permissions.</p></CardContent></Card>}
-          {process.env.NEXT_PUBLIC_BACKEND !== 'render' && <p>No integrations available for this workspace.</p>}
+          <Card className="mb-4"><CardHeader><CardTitle>ChatGPT</CardTitle><CardDescription>Review permitted financial records through a read-only connection.</CardDescription></CardHeader><CardContent><a href="/chatgpt/connections" className="underline">Manage ChatGPT access</a><p className="mt-2 text-sm text-muted-foreground">Start linking from ChatGPT. Amountly keeps its account and organization permissions.</p></CardContent></Card>
         </TabsContent>
 
         {/* ── Data & Export ── */}

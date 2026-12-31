@@ -29,7 +29,7 @@ async function request(options={}) {
       return {data:options.limit?{limit:true}:{income,expenses:options.expenses??[]}}
     },
   }
-  const load=appLoader({'@supabase/ssr':{createServerClient:()=>{clients++;return client}}})
+  const load=appLoader({'@/lib/platform/report-client':{reportClient:()=>{clients++;return client}}})
   const res={headers:{},setHeader(k,v){this.headers[k]=v},status(code){this.code=code;return this},json(body){this.body=body;return this},send(body){this.body=body;return this}}
   await load('src/pages/api/reports/workspace.ts').default({method:options.method ?? 'GET',query:options.query ?? query,cookies:{}},res)
   assert.equal(res.headers['Cache-Control'],'private, no-store')

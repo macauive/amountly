@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import type { Bill, CreateBillInput, UpdateBillInput } from '@/types/models'
 import { recordError } from '@/services/review.service'
 
@@ -8,8 +8,8 @@ export interface BillFilters {
 }
 
 export async function getBills(filters?: BillFilters): Promise<Bill[]> {
-  const supabase = getSupabaseClient()
-  let query = supabase
+  const db = getBrowserClient()
+  let query = db
     .from('bills')
     .select('*')
     .order('due_date', { ascending: true })
@@ -31,8 +31,8 @@ export async function getBills(filters?: BillFilters): Promise<Bill[]> {
 }
 
 export async function getBill(id: string): Promise<Bill | null> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('bills')
     .select('*')
     .eq('id', id)
@@ -43,17 +43,17 @@ export async function getBill(id: string): Promise<Bill | null> {
 }
 
 export async function createBill(input: CreateBillInput, id = crypto.randomUUID()): Promise<Bill> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase.rpc('create_money_record', { p_kind: 'bills', p_id: id, p_data: input })
+  const db = getBrowserClient()
+  const { error } = await db.rpc('create_money_record', { p_kind: 'bills', p_id: id, p_data: input })
   if (error) throw recordError(error.code)
-  const { data, error: readError } = await supabase.from('bills').select('*').eq('id', id).single()
+  const { data, error: readError } = await db.from('bills').select('*').eq('id', id).single()
   if (readError) throw recordError()
   return data as Bill
 }
 
 export async function updateBill(id: string, input: UpdateBillInput, expectedUpdatedAt: string): Promise<Bill> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('bills')
     .update(input)
     .eq('id', id)
@@ -66,11 +66,11 @@ export async function updateBill(id: string, input: UpdateBillInput, expectedUpd
 }
 
 export async function cancelBill(bill: Bill): Promise<void> {
-  const { error } = await getSupabaseClient().rpc('bill_action', { p_id:bill.id,p_action:'cancel',p_expected_updated_at:bill.updated_at })
+  const { error } = await getBrowserClient().rpc('bill_action', { p_id:bill.id,p_action:'cancel',p_expected_updated_at:bill.updated_at })
   if (error) throw recordError(error.code)
 }
 
 export async function markBillPaid(bill: Bill, paidOn: string): Promise<void> {
-  const { error } = await getSupabaseClient().rpc('bill_action', { p_id:bill.id,p_action:'pay',p_expected_updated_at:bill.updated_at,p_paid_on:paidOn })
+  const { error } = await getBrowserClient().rpc('bill_action', { p_id:bill.id,p_action:'pay',p_expected_updated_at:bill.updated_at,p_paid_on:paidOn })
   if (error) throw recordError(error.code)
 }

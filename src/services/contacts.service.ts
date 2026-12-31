@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 
 export interface WorkspaceContact {
   contact_key: string
@@ -15,7 +15,7 @@ export interface WorkspaceContact {
 export async function getWorkspaceContacts(): Promise<WorkspaceContact[]> {
   const rows: WorkspaceContact[] = []
   for (let offset = 0; ; offset += 200) {
-    const { data, error } = await getSupabaseClient().from('workspace_contacts')
+    const { data, error } = await getBrowserClient().from('workspace_contacts')
       .select('*').order('name').order('contact_key').range(offset, offset + 199)
     if (error) throw new Error('Could not load contacts.')
     rows.push(...(data ?? []) as WorkspaceContact[])

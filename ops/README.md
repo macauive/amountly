@@ -12,19 +12,13 @@ The service name is an example, not a configured or verified destination. Confir
 
 Missing workflow objects are expected before migration. Compare them with migration history and the candidate; do not use this report to automatically apply SQL or repair history. RLS enabled and function execution granted are not proof of correct authorization. Policy bodies, trigger logic, column-level privileges, API schema exposure, role tests, representative historical data and recovery checks still require review. This script does not implement a maintenance/write gate.
 
+Use [the Render release runbook](../docs/release-runbook.md) for current deployment instructions. The September checks below are archived evidence from the previous hosting platform.
+
 ## Local validation, September 26, 2026
 
 Validated against the isolated local Supabase stack after commit `a81c673`. The transaction reports read-only mode and all ten expected columns exist. Public application tables have RLS enabled. Two private internal tables (`invoice_counters` and `time_invoice_requests`) do not have RLS; neither `anon` nor `authenticated` has direct SELECT/INSERT/UPDATE/DELETE access. This is an inventory observation, not a claim about production exposure. Existing authorization and upgrade/restore tests passed separately.
 
 The CLI reported local Auth, Storage and REST service versions differ from its cached linked-project versions. This reinforces the need for hosted verification; that warning is not a current production inventory.
-
-## Outstanding production inspection
-
-- Confirm iOS/App Store/TestFlight and other active clients with the owner.
-- Inspect actual deployment revision, production branch/automatic promotion and environment configuration without reading secret values into output.
-- Compare hosted migration history and live catalog against the candidate's exact SQL files; check the historical `organizations.owner_id` prerequisite.
-- Inspect actual backup/recovery availability, historical data anomalies and the intended cutover/write gate.
-- Review the September 25 [Supabase PostgreSQL update advisory](https://supabase.com/changelog/postgres-15-19-17-11-breaking-changes) against the actual hosted server, extensions and indexes. Source inspection alone cannot establish whether a hosted-only object is affected.
 
 ## Hosted inspection, September 26, 2026
 

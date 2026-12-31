@@ -1,6 +1,6 @@
 import { ExpenseCategory, expenseCategoryLabels } from '@/types/enums'
 import { runAiTask } from '@/lib/ai/client'
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import { maxReceiptFileBytes, receiptFileResultSchema, type ReceiptFileCaptureResult } from '@/lib/ai/receipt-contract'
 
 export type ExpenseCategorySuggestion = {
@@ -75,7 +75,7 @@ export async function captureReceiptFromFile(file: File, signal?: AbortSignal): 
   if (!allowedTypes.has(file.type)) throw new Error('Choose a JPEG, PNG, WebP, or PDF receipt.')
   if (file.size === 0 || file.size > maxReceiptFileBytes) throw new Error('Choose a receipt between 1 byte and 10 MB.')
   signal?.throwIfAborted()
-  const { data: { session }, error } = await getSupabaseClient().auth.getSession()
+  const { data: { session }, error } = await getBrowserClient().auth.getSession()
   if (error || !session?.user) throw new Error('Sign in to use AI.')
   signal?.throwIfAborted()
   const response = await fetch('/api/ai/receipt', {
@@ -85,7 +85,6 @@ export async function captureReceiptFromFile(file: File, signal?: AbortSignal): 
     signal,
     headers: {
       'Content-Type': file.type,
-      ...(session.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
     },
     // The file name stays in this form; only the selected bytes are submitted.
     body: file,

@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import type {
   Employee,
   CreateEmployeeInput,
@@ -13,8 +13,8 @@ import { PayrollStatus, PayFrequency } from '@/types/enums'
 // ─── Employees ───────────────────────────────────────────────
 
 export async function getEmployees(): Promise<Employee[]> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('employees')
     .select('*')
     .order('name', { ascending: true })
@@ -24,8 +24,8 @@ export async function getEmployees(): Promise<Employee[]> {
 }
 
 export async function createEmployee(input: CreateEmployeeInput): Promise<Employee> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('employees')
     .insert(input)
     .select()
@@ -36,8 +36,8 @@ export async function createEmployee(input: CreateEmployeeInput): Promise<Employ
 }
 
 export async function updateEmployee(id: string, input: UpdateEmployeeInput): Promise<Employee> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('employees')
     .update(input)
     .eq('id', id)
@@ -49,8 +49,8 @@ export async function updateEmployee(id: string, input: UpdateEmployeeInput): Pr
 }
 
 export async function deleteEmployee(id: string): Promise<void> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase.from('employees').delete().eq('id', id)
+  const db = getBrowserClient()
+  const { error } = await db.from('employees').delete().eq('id', id)
   if (error) throw new Error(error.message)
 }
 
@@ -131,8 +131,8 @@ export function calculatePayStubAmounts(employee: Employee): PayStubCalculation 
 // ─── Payroll Runs ────────────────────────────────────────────
 
 export async function getPayrollRuns(): Promise<PayrollRun[]> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('payroll_runs')
     .select('*, pay_stubs:pay_stubs(*, employee:employees(*))')
     .order('pay_date', { ascending: false })
@@ -145,14 +145,14 @@ export async function createPayrollRun(
   input: CreatePayrollRunInput,
   employees: Employee[]
 ): Promise<PayrollRun> {
-  const supabase = getSupabaseClient()
-  const { data: userData, error: userError } = await supabase.auth.getUser()
+  const db = getBrowserClient()
+  const { data: userData, error: userError } = await db.auth.getUser()
 
   if (userError || !userData.user) {
     throw new Error(userError?.message || 'You must be signed in to create payroll runs')
   }
 
-  const { data: run, error: runError } = await supabase
+  const { data: run, error: runError } = await db
     .from('payroll_runs')
     .insert({
       ...input,
@@ -161,7 +161,7 @@ export async function createPayrollRun(
     .select()
     .single()
 
-  if (runError) throw new Error(runError.message)
+  if (runError || !run) throw new Error('Could not create payroll run.')
 
   const activeEmployees = employees.filter((e) => e.is_active)
   let totalGross = 0
@@ -188,11 +188,11 @@ export async function createPayrollRun(
       }
     })
 
-    const { error: stubError } = await supabase.from('pay_stubs').insert(stubs)
+    const { error: stubError } = await db.from('pay_stubs').insert(stubs)
     if (stubError) throw new Error(stubError.message)
   }
 
-  const { data: finalRun, error: updateError } = await supabase
+  const { data: finalRun, error: updateError } = await db
     .from('payroll_runs')
     .update({
       total_gross: Math.round(totalGross * 100) / 100,
@@ -212,8 +212,8 @@ export async function updatePayrollRun(
   id: string,
   input: UpdatePayrollRunInput
 ): Promise<PayrollRun> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('payroll_runs')
     .update(input)
     .eq('id', id)
@@ -225,8 +225,8 @@ export async function updatePayrollRun(
 }
 
 export async function deletePayrollRun(id: string): Promise<void> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase.from('payroll_runs').delete().eq('id', id)
+  const db = getBrowserClient()
+  const { error } = await db.from('payroll_runs').delete().eq('id', id)
   if (error) throw new Error(error.message)
 }
 
@@ -235,8 +235,8 @@ export async function processPayrollRun(id: string): Promise<PayrollRun> {
 }
 
 export async function getPayStubs(runId: string): Promise<PayStub[]> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('pay_stubs')
     .select('*, employee:employees(*)')
     .eq('payroll_run_id', runId)

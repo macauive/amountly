@@ -37,10 +37,6 @@ create policy "Active profile delete" on public.users as restrictive for delete 
 using ((select amountly_private.active_actor()));
 create policy "Active organization access" on public.organizations as restrictive for all to authenticated
 using ((select amountly_private.onboarding_actor())) with check ((select amountly_private.onboarding_actor()));
-create policy "Active receipt access" on storage.objects as restrictive for all to authenticated
-using (bucket_id <> 'receipts' or (select amountly_private.active_actor()))
-with check (bucket_id <> 'receipts' or (select amountly_private.active_actor()));
-
 create function amountly_private.protect_org_owner() returns trigger
 language plpgsql security invoker set search_path = '' as $$
 begin

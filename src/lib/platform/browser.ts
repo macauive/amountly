@@ -1,8 +1,7 @@
-import { PostgrestClient } from '@supabase/postgrest-js'
-import type { Session, User } from '@supabase/supabase-js'
+import { createDataClient } from '@/lib/platform/data'
 
-// Compatibility at the service boundary keeps existing typed PostgREST queries.
-// Render sessions use HttpOnly cookies; the access_token field is never populated.
+export type AuthUser = { id: string; email: string; name: string }
+export type Session = { user: AuthUser }
 type Listener = (event: string, session: Session | null) => void
 async function authCall(path: string, body?: object) {
   try {
@@ -13,11 +12,10 @@ async function authCall(path: string, body?: object) {
     return response.ok ? { data, error: null } : { data: null, error: { message: data.error || 'Authentication failed.' } }
   } catch { return { data: null, error: { message: 'Could not reach Amountly. Try again.' } } }
 }
-function sessionFrom(data: { user?: { id: string; email: string; name: string; createdAt: string; emailVerified: boolean } } | null): Session | null {
-  if (!data?.user) return null
-  const user: User = { id: data.user.id, email: data.user.email, aud: 'authenticated',
-    created_at: data.user.createdAt, app_metadata: {}, user_metadata: { name: data.user.name } }
-  return { user, access_token: '', refresh_token: '', token_type: 'bearer', expires_in: 0 }
+function sessionFrom(data: { user?: Partial<AuthUser> & {emailVerified?: boolean} } | null): Session | null {
+  const user = data?.user
+  if (!user || user.emailVerified !== true || typeof user.id !== 'string' || !user.id || typeof user.email !== 'string') return null
+  return { user: { id: user.id, email: user.email, name: typeof user.name === 'string' ? user.name : '' } }
 }
 async function readSession() {
   const result = await authCall('get-session')
@@ -74,14 +72,7 @@ export function createRenderBrowserClient() {
       window.removeEventListener('pageshow', checkOnFocus)
     }
   }
-  // Relative URLs cannot be constructed by PostgrestClient during SSR. The
-  // custom fetch strips this inert base and always sends to our own API.
-  const rest = new PostgrestClient('https://amountly.invalid/api/data', {
-    fetch: (input, init) => {
-      const url = new URL(String(input))
-      return fetch(url.pathname + url.search, { ...init, credentials: 'same-origin', cache: 'no-store' })
-    },
-  })
+  const rest = createDataClient((path, init) => fetch('/api/data/' + path, { ...init, credentials: 'same-origin' }))
   const auth = {
     getSession,
     getUser: async () => { const result = await getSession(); return { data: { user: result.data.session?.user ?? null }, error: result.error } },
@@ -93,13 +84,13 @@ export function createRenderBrowserClient() {
     signInWithPassword: async (body: { email: string; password: string }) => {
       const result = await authCall('sign-in/email', body)
       if (!result.error) { channel?.postMessage('changed'); await notify('SIGNED_IN') }
-      return { data: { session: sessionFrom(result.data) }, error: result.error }
+      return { error: result.error }
     },
-    signUp: async (input: { email: string; password: string; options: { data: { name: string } } }) => {
-      const result = await authCall('sign-up/email', { email: input.email, password: input.password, name: input.options.data.name })
-      return { data: { user: result.data?.user ?? null, session: null }, error: result.error }
+    signUp: async (input: { email: string; password: string; name: string }) => {
+      const result = await authCall('sign-up/email', { email: input.email, password: input.password, name: input.name })
+      return { error: result.error }
     },
-    verifyOtp: async (input: { email?: string; token?: string; token_hash?: string }) => {
+    verifyOtp: async (input: { email: string; token: string }) => {
       if (!input.email || !input.token) return { data: { session: null }, error: { message: 'Request a new verification code and enter it here.' } }
       const result = await authCall('email-otp/verify-email', { email: input.email, otp: input.token })
       if (!result.error) channel?.postMessage('changed')
@@ -112,19 +103,13 @@ export function createRenderBrowserClient() {
       if (!result.error) { revision++; emit('SIGNED_OUT', null); channel?.postMessage('changed') }
       return result
     },
-    updateUser: async (input: { password: string; currentPassword?: string }) => authCall('change-password', {
-      newPassword: input.password, currentPassword: input.currentPassword, revokeOtherSessions: true,
-    }),
   }
-  const storage = { from: () => ({
-    upload: async (path: string, file: File) => {
-      const response = await fetch(`/api/receipts/${path}`, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file, credentials: 'same-origin' })
-      return { error: response.ok ? null : { message: 'Could not upload receipt.' } }
-    },
-    createSignedUrl: async (path: string) => ({ data: { signedUrl: `/api/receipts/${path}` }, error: null }),
-  }) }
-  // This adapter implements only the auth/storage calls used by Amountly.
-  return Object.assign(rest, { auth, storage })
+  return Object.assign(rest, { auth })
+}
+
+let browserClient: ReturnType<typeof createRenderBrowserClient> | undefined
+export function getBrowserClient() {
+  return browserClient ??= createRenderBrowserClient()
 }
 
 export const changeRenderPassword = (currentPassword: string, newPassword: string) => authCall('change-password', { currentPassword, newPassword, revokeOtherSessions: true })

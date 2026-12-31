@@ -1,5 +1,5 @@
 import { readPages } from '@/services/read-pages'
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import type { Project, CreateProjectInput, UpdateProjectInput, Task, CreateTaskInput } from '@/types/models'
 
 export interface ProjectFilters {
@@ -8,8 +8,8 @@ export interface ProjectFilters {
 }
 
 export async function getProjects(filters?: ProjectFilters): Promise<Project[]> {
-  const supabase = getSupabaseClient()
-  let query = supabase
+  const db = getBrowserClient()
+  let query = db
     .from('projects')
     .select('*, client:clients(*)')
     .is('archived_at', null)
@@ -25,8 +25,8 @@ export async function getProjects(filters?: ProjectFilters): Promise<Project[]> 
 }
 
 export async function getProject(id: string): Promise<Project | null> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('projects')
     .select('*, client:clients(*), tasks(*)')
     .eq('id', id)
@@ -37,8 +37,8 @@ export async function getProject(id: string): Promise<Project | null> {
 }
 
 export async function createProject(input: CreateProjectInput): Promise<Project> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('projects')
     .insert(input)
     .select()
@@ -49,8 +49,8 @@ export async function createProject(input: CreateProjectInput): Promise<Project>
 }
 
 export async function updateProject(id: string, input: UpdateProjectInput): Promise<Project> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('projects')
     .update(input)
     .eq('id', id)
@@ -62,8 +62,8 @@ export async function updateProject(id: string, input: UpdateProjectInput): Prom
 }
 
 export async function archiveProject(id: string): Promise<void> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase
+  const db = getBrowserClient()
+  const { error } = await db
     .from('projects')
     .update({ archived_at: new Date().toISOString() })
     .eq('id', id)
@@ -75,8 +75,8 @@ export async function archiveProject(id: string): Promise<void> {
 
 // Tasks
 export async function getProjectTasks(projectId: string): Promise<Task[]> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('tasks')
     .select('*')
     .eq('project_id', projectId)
@@ -87,8 +87,8 @@ export async function getProjectTasks(projectId: string): Promise<Task[]> {
 }
 
 export async function createTask(input: CreateTaskInput): Promise<Task> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('tasks')
     .insert(input)
     .select()
@@ -99,8 +99,8 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
 }
 
 export async function deleteTask(id: string): Promise<void> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase
+  const db = getBrowserClient()
+  const { error } = await db
     .from('tasks')
     .delete()
     .eq('id', id)

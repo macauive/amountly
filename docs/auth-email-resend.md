@@ -34,4 +34,4 @@ Local validation passed: 11 auth tests, 10 OAuth tests, three existing browser-a
 
 Release verification: deploy only the reviewed change, then run controlled live signup and password-reset tests to an explicitly approved recipient. Check actual receipt and placement; domain verification alone does not establish inbox delivery. Do not use a customer password-reset request as a smoke test.
 
-Live signup delivery exposed an existing verification-page mismatch: Render sends six-digit codes while the page required eight. The focused follow-up uses six digits for Render and preserves the legacy Supabase eight-digit form. A regression test submits the proper code length through the actual page handler for both backends.
+The verification page and Better Auth now share the eight-digit code length defined in `src/lib/platform/otp-code.ts`. The regression test submits the code through the page handler.

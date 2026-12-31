@@ -29,7 +29,7 @@ test('real receipt/draft storage budgets are atomic, unavoidable, replayable and
     const load=loadApp({'pg':{Pool:OwnedPool},'@/lib/ai/server':{AiHttpError},'@/lib/ai/receipt-file':validator,'@/lib/platform/server':{
       requireIdentity:async headers=>{if(!headers.get('authorization'))throw new AiHttpError(401,'Denied');return {id:identity,email:'synthetic@example.invalid'}},
       validateOrigin:()=>{},
-    }},{NEXT_PUBLIC_BACKEND:'render',DATA_DATABASE_URL:'local-only-test'})
+    }},{DATA_DATABASE_URL:'local-only-test'})
     const route=load('src/app/api/receipts/[...path]/route.ts')
     const captures=load('src/app/api/capture-drafts/route.ts')
     async function upload(bytes=Buffer.from('%PDF-test'),extra={}) {

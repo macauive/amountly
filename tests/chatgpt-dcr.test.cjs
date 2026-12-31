@@ -57,7 +57,7 @@ async function harness(enabled = true) {
       } },
     '@/lib/ai/server': { AiHttpError: BoundaryError },
   }
-  const load = loadApp(overrides, { AMOUNTLY_APP_ORIGIN: origin, NEXT_PUBLIC_BACKEND: 'render', AMOUNTLY_CHATGPT: 'enabled',
+  const load = loadApp(overrides, { AMOUNTLY_APP_ORIGIN: origin, AMOUNTLY_CHATGPT: 'enabled',
     AMOUNTLY_CHATGPT_DCR: enabled ? 'enabled' : undefined, NODE_ENV: 'production' })
   provider = oauthProvider(load('src/lib/chatgpt/oauth.ts').oauthOptions())
   for (const model of Object.keys(getAuthTables({ plugins: [provider] }))) store[model] = []
@@ -370,7 +370,7 @@ test('disconnect revokes all and only the signed-in owner capabilities, includin
   const load = loadApp({ '@/lib/platform/auth': { authPool: () => ({ connect: async () => connection }) },
     '@/lib/platform/server': { validateOrigin: () => {}, requireIdentity: async () => ({ id: owner }) },
     '@/lib/chatgpt/auth': { privateHeaders: {}, mcpAuthError: error => { throw error } },
-  }, { NEXT_PUBLIC_BACKEND: 'render', AMOUNTLY_CHATGPT: 'enabled' })
+  }, { AMOUNTLY_CHATGPT: 'enabled' })
   const response = await load('src/app/api/chatgpt/disconnect/route.ts').POST(new Request(origin + '/api/chatgpt/disconnect', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }))
   assert.equal(response.status, 200)

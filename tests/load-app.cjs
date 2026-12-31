@@ -4,7 +4,7 @@ const vm = require('node:vm')
 const ts = require('typescript')
 
 // Execute the application's actual TypeScript with only explicit dependency overrides.
-module.exports = function appLoader(overrides = {}, env = {}) {
+module.exports = function appLoader(overrides = {}, env = {}, request = fetch) {
   const cache = new Map()
   function load(file) {
     file = path.resolve(file)
@@ -22,7 +22,7 @@ module.exports = function appLoader(overrides = {}, env = {}) {
     vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
     }).outputText, { module, exports: module.exports, require: localRequire, console,
-      URL, URLSearchParams, Headers, Request, Response, Blob, File, TextEncoder, TextDecoder, AbortController, AbortSignal, fetch, crypto: require('node:crypto').webcrypto,
+      URL, URLSearchParams, Headers, Request, Response, Blob, File, TextEncoder, TextDecoder, AbortController, AbortSignal, fetch:request, crypto: require('node:crypto').webcrypto,
       process: { env }, setTimeout, clearTimeout }, { filename: file })
     return module.exports
   }

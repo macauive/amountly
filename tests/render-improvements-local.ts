@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { hash } from 'bcryptjs'
 import sharp from 'sharp'
-import { PostgrestClient } from '@supabase/postgrest-js'
+import { createDataClient } from '../src/lib/platform/data'
 
 // Explicitly refuse deployed targets. All fixtures belong to this local rehearsal.
 const url = new URL(process.env.RENDER_TEST_ADMIN_URL ?? '')
@@ -28,15 +28,21 @@ async function login(index:number) {
  assert.ok(cookie);assert.equal((await response.json()).token,undefined)
 }
 async function verifyAuditFlows(png:Buffer) {
- const client=new PostgrestClient(base+'/api/data',{headers:{Origin:origin,Cookie:cookie}})
+ const client=createDataClient((path,init)=>{
+   const headers=new Headers(init.headers)
+   headers.set('Origin',origin);headers.set('Cookie',cookie)
+   return fetch(base+'/api/data/'+path,{...init,headers})
+ })
  const args={p_query:'Rehearsal',p_currency:'USD',p_start:null,p_end:null,p_today:'2026-10-12',
    p_status:'all',p_kind:'expenses',p_receipt:'missing',p_after_rank:null,p_after_date:null,p_after_kind:null,p_after_id:null}
  const results=await client.rpc('search_records',args)
  assert.equal(results.status,200)
+ assert.ok(Array.isArray(results.data))
  assert.deepEqual(results.data.map((row:{id:string})=>row.id),[expenseId,boundaryExpenseId])
  assert.ok(results.data.every((row:object)=>!('user_id' in row || 'receipt_path' in row)))
  const totals=await client.rpc('overview_totals',{p_domain:'expenses',p_today:args.p_today})
  assert.equal(totals.status,200)
+ assert.ok(Array.isArray(totals.data))
  assert.equal(totals.data[0].spending,12.5)
  assert.equal(totals.data[0].recent.length,2)
  assert.equal(totals.data[0].missingReceipts,1)
@@ -71,7 +77,11 @@ async function verifyIssuedDocument() {
  await database.query("insert into public.clients(id,user_id,name) values($1,$2,'Sample studio')",[clientId,users[0]])
  await database.query("insert into public.invoices(id,user_id,client_id,invoice_number,issue_date,due_date,currency,subtotal,total,status) values($1,$2,$3,'SAMPLE-'||$4,'2026-01-01','2026-01-31','USD',70,70,'DRAFT')",[invoiceId,users[0],clientId,invoiceId.slice(-8)])
  await database.query("insert into public.invoice_line_items(invoice_id,description,quantity,rate,amount) values($1,'Illustration',1,70,70)",[invoiceId])
- const client=new PostgrestClient(base+'/api/data',{headers:{Origin:origin,Cookie:cookie}})
+ const client=createDataClient((path,init)=>{
+   const headers=new Headers(init.headers)
+   headers.set('Origin',origin);headers.set('Cookie',cookie)
+   return fetch(base+'/api/data/'+path,{...init,headers})
+ })
  const draft=await client.from('invoices').select('updated_at').eq('id',invoiceId).single()
  assert.ok(draft.data)
  const sender='Sample Billing Studio'

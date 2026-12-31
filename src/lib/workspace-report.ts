@@ -1,5 +1,5 @@
 import { dateInputValue } from '@/lib/date-format'
-import type { SupabaseClient } from '@supabase/supabase-js'
+import type { DataClient } from '@/lib/platform/data'
 import { z } from 'zod/v3'
 import { reportPeriod, workspacePeriodCsv } from '@/lib/reporting'
 
@@ -35,7 +35,7 @@ export type ReportScope = { ownerId:string; period:ReturnType<typeof reportPerio
 
 // The database resolves the active workspace from the session. Income and
 // expenses share one statement snapshot, including any payment reversals.
-export async function loadWorkspaceReport(client: Pick<SupabaseClient,'rpc'>, query: z.infer<typeof workspaceReportQuery>, scope?:ReportScope) {
+export async function loadWorkspaceReport(client: Pick<DataClient,'rpc'>, query: z.infer<typeof workspaceReportQuery>, scope?:ReportScope) {
   const period = scope?.period ?? reportPeriod(query.year,query.month)
   const rows: ReportRow[] = []
   const expenses:ExpenseEvidence[] = []
@@ -60,7 +60,7 @@ export async function loadWorkspaceReport(client: Pick<SupabaseClient,'rpc'>, qu
   })
   checkDeadline()
   if (error) throw new Error('Report read failed')
-  if (data?.limit === true) throw new ReportLimitError()
+  if (typeof data === 'object' && data && 'limit' in data && data.limit === true) throw new ReportLimitError()
   const snapshot = z.object({income:z.array(z.unknown()),expenses:z.array(z.unknown())}).strict().parse(data)
   if (snapshot.income.length > 10000 || snapshot.expenses.length > 10000) throw new ReportLimitError()
   if (query.basis === 'cash') {

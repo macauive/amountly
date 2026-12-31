@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer'
 import { Pool } from 'pg'
 import { z } from 'zod/v3'
 import { requireIdentity, validateOrigin } from '@/lib/platform/server'
-import { requiredSecret, usesRenderBackend } from '@/lib/platform/config'
+import { requiredSecret } from '@/lib/platform/config'
 import { AiHttpError } from '@/lib/ai/server'
 import { maxReceiptFileBytes } from '@/lib/ai/receipt-contract'
 import { readBoundedBytes } from '@/lib/http'
@@ -23,7 +23,6 @@ function matches(bytes: Buffer, type: string) {
   return bytes.subarray(0,4).toString() === 'RIFF' && bytes.subarray(8,12).toString() === 'WEBP'
 }
 async function handle(request: Request, context: { params: Promise<{ path: string[] }> }) {
-  if (!usesRenderBackend) return Response.json({ error: 'Not found' }, { status: 404, headers })
   let release: (() => void) | null = null
   let connection
   try {

@@ -1,7 +1,6 @@
 import { after } from 'next/server'
 import { adMeasurementReference, reportAdConversion } from '@/lib/ad-measurement'
 import { authPool, completedFirstEmailVerification, getAuth } from '@/lib/platform/auth'
-import { usesRenderBackend } from '@/lib/platform/config'
 import { readBoundedJson } from '@/lib/http'
 import { validateOrigin } from '@/lib/platform/server'
 import { AiHttpError } from '@/lib/ai/server'
@@ -32,7 +31,6 @@ const bodies: Record<string, z.ZodTypeAny> = {
 }
 async function handle(request: Request, context: { params: Promise<{ all: string[] }> }) {
   const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
-  if (!usesRenderBackend) return Response.json({ error: 'Not found' }, { status: 404, headers })
   const invalidOtp = () => Response.json({ code: 'INVALID_OTP',
     error: 'This code could not be verified. Check the code or reset your password.' }, { status: 400, headers })
   let path = ''

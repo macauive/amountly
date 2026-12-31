@@ -4,11 +4,13 @@ This change targets the December 2026 audit. Finding numbers below correspond to
 
 ## Rollout
 
-The [web deployment](render-migration.md) uses Render PostgreSQL, Better Auth and PostgREST. The shared PostgreSQL migration files retain their historical directory name, `supabase/migrations`. Apply the SQL to the Render database. The web deployment requires no hosted Supabase project.
+The [web deployment](render-migration.md) uses Render PostgreSQL, Better Auth and PostgREST. Application SQL lives in `db/migrations`. Keep the Render UUID anchors and identity functions in the `auth` schema. Foreign keys and row policies depend on them.
+
+Moving the SQL files requires no changes to an existing database. The fresh-install baseline omits the retired object storage bucket and its policies. Never replay the baseline on an existing installation. Apply only the missing changes below.
 
 1. Rehearse against a disposable copy first. Take a recoverable database backup before applying database changes in a hosted environment.
-2. Apply `supabase/migrations/20261230210000_workflow_consistency.sql` after the November workspace migrations. It adds filing versioning, private filing history, corrected quarter seeding and the invoice issue command with a public sender snapshot. Existing payments, older period dates and issued documents are preserved.
-3. Apply [the financial reads migration](../supabase/migrations/20261231120000_financial_reads.sql) after workflow consistency. It requires PostgreSQL 15 or newer and UTF-8. Confirm PostgREST has refreshed its schema cache and the authenticated role can call `search_records`, `overview_totals`, `report_snapshot` and `review_snapshot`. Keep `amountly_private` outside the exposed schemas. The new app fails closed if these reads are missing.
+2. Apply `db/migrations/20261230210000_workflow_consistency.sql` after the November workspace migrations. It adds filing versioning, private filing history, corrected quarter seeding and the invoice issue command with a public sender snapshot. Existing payments, older period dates and issued documents are preserved.
+3. Apply [the financial reads migration](../db/migrations/20261231120000_financial_reads.sql) after workflow consistency. It requires PostgreSQL 15 or newer and UTF-8. Confirm PostgREST has refreshed its schema cache and the authenticated role can call `search_records`, `overview_totals`, `report_snapshot` and `review_snapshot`. Keep `amountly_private` outside the exposed schemas. The new app fails closed if these reads are missing.
 4. For Render, reapply `ops/render/receipt-storage-quota.sql` as schema owner after the core tables and capture tables exist. This takes exclusive storage locks and recomputes usage. Plan for a brief interruption to uploads. Ensure the PostgREST schema cache recognizes the new invoice command before releasing the app.
 5. Verify invoice issuance and PDF download, a direct receipt retry and a stale filing edit in a test workspace. Deploy the web version only with the database prerequisites in place. An application rollback can retain the additive tables and command. Earlier clients may still issue an invoice without recording sender details.
 6. `ops/render/staged-receipts.sql` is an optional, read-only aggregate report for the schema owner. It counts direct uploads older than seven days without attachment evidence or a kept draft. It excludes legacy uploads and previously linked originals. It never removes files. Investigate candidate counts before considering any retention action.
@@ -46,11 +48,11 @@ The [web deployment](render-migration.md) uses Render PostgreSQL, Better Auth an
 
 Initial browser checks used the isolated synthetic solo preview. At 320 and 390 pixels, the client form was scrollable and the pricing error appeared in the invoice draft. Tablet and desktop checks covered search, the sidebar, dark mode, the three-item review queue, 2027 records and accountant export discovery.
 
-The authenticated in-app browser run used a local Next.js server with the Render backend and synthetic records. Search returned 53 expenses across pages of 50 and 3. Invoice issuance required a billing name, survived a reload and produced a downloadable PDF. Overview showed USD 70 outstanding, USD 530 in expenses and 53 expenses to review.
+The authenticated in-app browser run used a local Next.js server with the Render backend and synthetic records. The first search returned 53 expenses across pages of 50 and 3. The Render-only rerun also matched a draft invoice and returned 54 records across two pages. Invoice issuance required a billing name, survived a reload and produced a downloadable PDF. Overview showed USD 70 outstanding, USD 530 in expenses and 53 expenses to review. Logout returned to sign-in and the password reset form loaded.
 
 The Render Docker image also passed HTTP checks for search, overview, receipt retries, stale filing edits and invoice PDFs. `tests/render-improvements-local.ts` uses `pdftotext` to verify that an issued PDF includes the public billing name and omits the login email. Another account received HTTP 404 for the same document.
 
-The separate local Supabase suites exercise rollback compatibility for financial review and release workflows. All integration runs used disposable local data. Hosted migrations, live email delivery, external AI calls and production latency remain outside these checks.
+Run `npm run test:render` for the full local integration suite, including financial review and release workflows. Receipt access expires with the authenticated session. An imported URL without a private receipt path is reported as unsupported in accountant packets. All integration runs used disposable local data. Hosted migrations, live email delivery, external AI calls and production latency remain outside these checks.
 
 ## Follow-up verification
 

@@ -14,8 +14,6 @@ services:
     envVars:
       - key: PORT
         value: 10000
-      - key: NEXT_PUBLIC_BACKEND
-        value: render
       - key: AUTH_DATABASE_URL
         sync: false
       - key: DATA_DATABASE_URL

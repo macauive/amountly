@@ -233,7 +233,7 @@ export async function POST(request: Request) {
   const headers = { 'Cache-Control': 'no-store' }
   try {
     // Bearer authentication is deliberate: ambient cookies alone cannot invoke paid AI work.
-    const supabase = await authorizeAiRequest(request)
+    const db = await authorizeAiRequest(request)
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       throw new AiHttpError(415, 'Expected JSON input')
     }
@@ -251,7 +251,7 @@ export async function POST(request: Request) {
     if (!process.env.OPENAI_API_KEY) throw new AiHttpError(503, 'AI is temporarily unavailable')
     // A database lock makes this quota durable across concurrent server instances.
     // Fail closed if the migration is missing or the quota service is unavailable.
-    const { data: allowed, error } = await supabase.rpc('consume_ai_quota')
+    const { data: allowed, error } = await db.rpc('consume_ai_quota')
     if (error) throw new AiHttpError(503, 'AI is temporarily unavailable')
     if (allowed !== true) throw new AiHttpError(429, 'AI usage limit reached. Please try again later.')
 

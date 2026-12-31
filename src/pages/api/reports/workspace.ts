@@ -18,7 +18,7 @@ export default async function handler(request:NextApiRequest,response:NextApiRes
   const query = workspaceReportQuery.safeParse(request.query)
   if (!query.success) return fail(400)
   try {
-    const client = await reportClient(request,response)
+    const client = await reportClient(request)
     const {data:identity,error:authError}=await client.auth.getUser()
     if (authError || !identity.user) return fail(401)
     const profile = await client.from('users').select('account_type,role,is_active,organization_id').eq('id',identity.user.id).maybeSingle()
@@ -26,7 +26,7 @@ export default async function handler(request:NextApiRequest,response:NextApiRes
     const actor = profileSchema.safeParse(profile.data)
     if (!actor.success || !hasCapability(actor.data.account_type,actor.data.role,Capability.exportTaxDocuments)) return fail(403)
     const result = await loadWorkspaceReport(client,query.data)
-    const current = await reportClient(request,response)
+    const current = await reportClient(request)
     const check = await current.auth.getUser()
     if (check.error || check.data.user?.id !== identity.user.id) return fail(401)
     const fresh = await current.from('users').select('account_type,role,is_active,organization_id').eq('id',identity.user.id).maybeSingle()

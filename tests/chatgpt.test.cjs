@@ -6,13 +6,13 @@ const load=loadApp({
   '@/lib/platform/auth':{getAuth:()=>({$context:Promise.resolve({secret:'synthetic-only'})}),authPool:()=>({query:async()=>({rows:[]})})},
   '@/lib/platform/server':{clientForIdentity:()=>{throw new Error('Unexpected data client')}},
   '@/lib/ai/server':{AiHttpError:class AiHttpError extends Error{constructor(status,message){super(message);this.status=status}}},
-},{AMOUNTLY_APP_ORIGIN:origin,NEXT_PUBLIC_BACKEND:'render',AMOUNTLY_CHATGPT:'enabled',AMOUNTLY_CHATGPT_DCR:'enabled',NODE_ENV:'production'})
+},{AMOUNTLY_APP_ORIGIN:origin,AMOUNTLY_CHATGPT:'enabled',AMOUNTLY_CHATGPT_DCR:'enabled',NODE_ENV:'production'})
 const config=load('src/lib/chatgpt/config.ts'), auth=load('src/lib/chatgpt/auth.ts')
 test('only explicit document navigation can bypass the cross-site read guard',()=>{
   const server=loadApp({
     '@/lib/platform/auth':{getAuth:()=>({}),authPool:()=>({})},
     '@/lib/ai/server':{AiHttpError:class extends Error{constructor(status,message){super(message);this.status=status}}},
-  },{AMOUNTLY_APP_ORIGIN:origin,NEXT_PUBLIC_BACKEND:'render',NODE_ENV:'production'})('src/lib/platform/server.ts')
+  },{AMOUNTLY_APP_ORIGIN:origin,NODE_ENV:'production'})('src/lib/platform/server.ts')
   const navigation=new Headers({'Sec-Fetch-Site':'cross-site','Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document'})
   assert.doesNotThrow(()=>server.validateOrigin(navigation,false,true))
   assert.throws(()=>server.validateOrigin(navigation))

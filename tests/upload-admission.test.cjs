@@ -23,7 +23,7 @@ for (const endpoint of [
       if (reads <= 2) await new Promise(resolve => blocked.push(resolve))
       throw new AiHttpError(408)
     } },
-  }, { NEXT_PUBLIC_BACKEND: 'render' })
+  }, { })
   const { PUT } = load(endpoint.route)
   const call = (session = 'a') => PUT(new Request('https://app.example.invalid/api/' + endpoint.path, {
     method: 'PUT', body: 'synthetic receipt', headers: { Cookie: 'fixture=' + session, 'Content-Type': endpoint.type },

@@ -26,28 +26,6 @@ function harness(t, options = {}) {
   const otherUser = '00000000-0000-4000-8000-000000000002'
   const alternateToken = 'synthetic_second_session_token_00000000'
   const db = {
-    auth: { getUser: async token => {
-      calls.auth++
-      return options.anonymous || options.invalidToken
-        ? { data: {}, error: new Error('private auth detail') }
-        : { data: { user: { id: options.secondUser && token === alternateToken ? otherUser : ownUser } }, error: null }
-    } },
-    from: table => {
-      assert.equal(table, 'users', 'Receipt extraction must not access financial tables')
-      return { select: fields => {
-        assert.equal(fields, 'is_active')
-        return { eq: (field, id) => {
-          assert.equal(field, 'id'); assert.ok(id === ownUser || (options.secondUser && id === otherUser))
-          return { single: async () => {
-            calls.profiles++
-            return { data: { is_active: options.active !== false }, error: null }
-          } }
-        } }
-      }, insert: () => { calls.writes++; throw new Error('Unexpected financial write') },
-      update: () => { calls.writes++; throw new Error('Unexpected financial write') },
-      upsert: () => { calls.writes++; throw new Error('Unexpected financial write') },
-      delete: () => { calls.writes++; throw new Error('Unexpected financial write') } }
-    },
     rpc: async (name, args) => {
       assert.equal(name, 'consume_ai_quota')
       assert.ok(args === undefined || Object.keys(args).length === 0, 'Quota uses authenticated ownership')
@@ -55,7 +33,6 @@ function harness(t, options = {}) {
       return { data: Object.hasOwn(options, 'quota') ? options.quota : true,
         error: options.quotaError ? new Error('private database detail') : null }
     },
-    storage: { from: () => { calls.writes++; throw new Error('Extraction must not persist uploads') } },
   }
   const fetchMock = t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(String(url), 'https://api.openai.com/v1/responses')
@@ -73,7 +50,6 @@ function harness(t, options = {}) {
   let load
   const overrides = {
     'next/server': { NextResponse: { json: (value, init) => Response.json(value, init) } },
-    '@supabase/supabase-js': { createClient: () => db },
     '@/lib/ai/receipt-file': { validateReceiptFile: async (bytes, mime, _user, beforeDecode) => {
       if (options.decoderBusy) {
         const { AiHttpError } = load('src/lib/ai/server.ts')
@@ -92,17 +68,17 @@ function harness(t, options = {}) {
         : { data: normalizedImage, mime: 'image/jpeg' }
     } },
     '@/lib/platform/auth': {
-      getAuth: () => ({ api: { getSession: async ({ query }) => {
+      getAuth: () => ({ api: { getSession: async ({ headers, query }) => {
         calls.auth++
         assert.equal(query.disableCookieCache, true)
         if (options.anonymous || options.invalidToken) return null
-        return { user: { id: ownUser, email: 'qa@example.invalid', emailVerified: true,
+        return { user: { id: options.secondUser && headers.get('cookie') === alternateToken ? otherUser : ownUser, email: 'qa@example.invalid', emailVerified: true,
           disabled: options.disabled === true } }
       } } }),
       authPool: () => ({ query: async (sql, params) => {
         calls.profiles++
         assert.equal(sql, 'select is_active from public.users where id=$1')
-        assert.deepEqual(Array.from(params), [ownUser])
+        assert.ok(params[0] === ownUser || (options.secondUser && params[0] === otherUser))
         return { rows: [{ is_active: options.active !== false }] }
       } }),
     },
@@ -110,19 +86,17 @@ function harness(t, options = {}) {
       appOrigin: () => appOrigin,
       requiredSecret: () => 'synthetic-signing-material-only-0000000000',
     },
-    '@supabase/postgrest-js': { PostgrestClient: class { constructor() { return db } } },
+    '@/lib/platform/data': { createDataClient: () => db },
     jose: { SignJWT: class {
       setProtectedHeader() { return this }
-      setSubject(id) { assert.equal(id, ownUser); return this }
+      setSubject(id) { assert.ok(id===ownUser || (options.secondUser && id===otherUser)); return this }
       setIssuedAt() { return this }
       setExpirationTime() { return this }
       async sign() { return 'synthetic-server-scoped-token' }
     } },
   }
   load = loadApp(overrides, {
-    NODE_ENV: 'production', NEXT_PUBLIC_BACKEND: options.backend ?? 'supabase',
-    NEXT_PUBLIC_SUPABASE_URL: 'https://auth.example.invalid',
-    NEXT_PUBLIC_SUPABASE_ANON_KEY: 'synthetic-public-test-key',
+    NODE_ENV: 'production',
     OPENAI_API_KEY: 'synthetic-local-test-key', AMOUNTLY_APP_ORIGIN: appOrigin,
   })
   return { calls, load, alternateToken, restore: () => fetchMock.mock.restore() }
@@ -156,20 +130,20 @@ async function settleUntil(predicate) {
 }
 
 test('receipt endpoint denies anonymous, invalid, inactive and cross-origin callers before decoding or paid work', async t => {
-  for (const backend of ['supabase', 'render']) {
+  {
     for (const [options, headers, status] of [
       [{ anonymous: true }, { authorization: '' }, 401],
       [{ invalidToken: true }, {}, 401],
       [{ active: false }, {}, 403],
       [{}, { origin: 'https://evil.example.invalid', 'x-forwarded-host': 'evil.example.invalid' }, 403],
     ]) {
-      const h = harness(t, { backend, ...options })
+      const h = harness(t, { ...options })
       await denied(h, request(undefined, headers), status)
       assert.equal(h.calls.validation, 0)
       h.restore()
     }
   }
-  const disabled = harness(t, { backend: 'render', disabled: true })
+  const disabled = harness(t, { disabled: true })
   await denied(disabled, request(), 401)
   assert.equal(disabled.calls.validation, 0)
 })
@@ -274,7 +248,7 @@ test('all accepted image MIME types send normalized image data with strict, boun
 })
 
 test('PDF receipts send validated bytes under a constant safe filename and cannot write financial records', async t => {
-  const h = harness(t, { backend: 'render' })
+  const h = harness(t, {})
   const response = await h.load(routePath).POST(request(rawPdf, {
     'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="private-name.pdf"',
   }))
@@ -361,7 +335,7 @@ test('receipt concurrency is scoped to the authenticated user and releases after
   await settleUntil(() => typeof release === 'function')
   await denied(h, request(), 429, { provider: 1, quota: 1 })
   assert.equal(h.calls.validation, 1)
-  assert.equal((await POST(request(undefined, { authorization: 'Bearer ' + h.alternateToken }))).status, 200)
+  assert.equal((await POST(request(undefined, { cookie: h.alternateToken }))).status, 200)
   release(Response.json(completed(validResult)))
   assert.equal((await pending).status, 200)
   assert.equal((await POST(request())).status, 200)

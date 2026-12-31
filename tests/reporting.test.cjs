@@ -35,15 +35,14 @@ test('estimated tax periods and shifted deadlines use calendar rules',()=>{
   assert.equal(report.taxQuarters(2026)[3].dueDate,'2027-01-15')
   assert.throws(()=>report.taxQuarters(2027))
 })
-test('production CSP limits scripts to nonces and backend connections to configured origin',()=>{
+test('production CSP limits scripts to nonces and connections to same origin',()=>{
   const {contentSecurityPolicy:csp}=app('src/lib/content-security-policy.ts')
-  const policy=csp('testnonce','https://backend.example.invalid/some/path',false)
+  const policy=csp('testnonce',false)
   assert.ok(policy.includes("script-src 'self' 'nonce-testnonce' 'strict-dynamic';"))
   assert.ok(!policy.includes('unsafe-eval'))
-  assert.ok(policy.includes("connect-src 'self' https://backend.example.invalid wss://backend.example.invalid;"))
-  assert.throws(()=>csp("bad'; script-src *",undefined,false))
-  assert.throws(()=>csp('test','http://external.example.invalid',false))
-  assert.ok(csp('test','http://127.0.0.1:54321',true).includes("'unsafe-eval'"))
+  assert.ok(policy.includes("connect-src 'self';"))
+  assert.throws(()=>csp("bad'; script-src *",false))
+  assert.ok(csp('test',true).includes("'unsafe-eval'"))
 })
 
 test('fiscal report boundaries use the start year and include the last day across leap years',()=>{

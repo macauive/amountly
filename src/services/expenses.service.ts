@@ -1,7 +1,6 @@
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import type { Expense, CreateExpenseInput, UpdateExpenseInput } from '@/types/models'
 import { recordError } from '@/services/review.service'
-import { usesRenderBackend } from '@/lib/platform/config'
 
 export interface ExpenseFilters {
   startDate?: string
@@ -12,8 +11,8 @@ export interface ExpenseFilters {
 }
 
 export async function getExpenses(filters?: ExpenseFilters): Promise<Expense[]> {
-  const supabase = getSupabaseClient()
-  let query = supabase
+  const db = getBrowserClient()
+  let query = db
     .from('expenses')
     .select('*, project:projects(*)')
     .is('archived_at', null)
@@ -45,8 +44,8 @@ export async function getExpenses(filters?: ExpenseFilters): Promise<Expense[]> 
 }
 
 export async function getExpense(id: string): Promise<Expense | null> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('expenses')
     .select('*, project:projects(*)')
     .eq('id', id)
@@ -57,17 +56,17 @@ export async function getExpense(id: string): Promise<Expense | null> {
 }
 
 export async function createExpense(input: CreateExpenseInput, requestId = crypto.randomUUID()): Promise<Expense> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase.rpc('create_money_record', { p_kind: 'expenses', p_id: requestId, p_data: input })
+  const db = getBrowserClient()
+  const { error } = await db.rpc('create_money_record', { p_kind: 'expenses', p_id: requestId, p_data: input })
   if (error) throw recordError(error.code)
-  const { data, error: readError } = await supabase.from('expenses').select('*').eq('id', requestId).single()
+  const { data, error: readError } = await db.from('expenses').select('*').eq('id', requestId).single()
   if (readError) throw recordError()
   return data as Expense
 }
 
 export async function updateExpense(id: string, input: UpdateExpenseInput, expectedUpdatedAt: string): Promise<Expense> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('expenses')
     .update(input)
     .eq('id', id)
@@ -80,8 +79,8 @@ export async function updateExpense(id: string, input: UpdateExpenseInput, expec
 }
 
 export async function archiveExpense(id: string, expectedUpdatedAt: string): Promise<void> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase
+  const db = getBrowserClient()
+  const { error } = await db
     .from('expenses')
     .update({ archived_at: new Date().toISOString() })
     .eq('id', id)
@@ -94,7 +93,6 @@ export async function archiveExpense(id: string, expectedUpdatedAt: string): Pro
 // Retain an idempotency key only while the selected File is live.
 const uploadIds = new WeakMap<File,string>()
 export async function uploadReceipt(file: File, capture?: { id: string; revision: number }): Promise<string> {
-  const supabase = getSupabaseClient()
   const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
   const maxBytes = 10 * 1024 * 1024
 
@@ -106,55 +104,19 @@ export async function uploadReceipt(file: File, capture?: { id: string; revision
     throw new Error('Receipt must be smaller than 10 MB')
   }
 
-  if (usesRenderBackend) {
-    const id = uploadIds.get(file) ?? crypto.randomUUID()
-    uploadIds.set(file,id)
-    const headers: Record<string,string> = { 'Content-Type': file.type, 'x-upload-id':id }
-    if (capture && capture.revision > 0) { headers['x-capture-id'] = capture.id; headers['x-capture-revision'] = String(capture.revision) }
-    const response = await fetch('/api/receipts/upload', { method: 'PUT', headers, body: file })
-    if (!response.ok) throw new Error(response.status === 413 ? 'Receipt storage is full. Contact support before uploading more files.' : response.status === 409 ? 'This capture changed. Reopen it before saving.' : 'Could not upload the receipt. Try again.')
-    const data = await response.json()
-    if (typeof data.path !== 'string' || !/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/.test(data.path)) throw new Error('Invalid receipt response.')
-    return data.path
-  }
-
-  const { data: userData, error: userError } = await supabase.auth.getUser()
-  if (userError || !userData.user) {
-    throw new Error(userError?.message || 'You must be signed in to upload receipts')
-  }
-
-  const extensionByType: Record<string, string> = {
-    'image/jpeg': 'jpg',
-    'image/png': 'png',
-    'image/webp': 'webp',
-    'application/pdf': 'pdf',
-  }
-  const filePath = `${userData.user.id}/${crypto.randomUUID()}.${extensionByType[file.type]}`
-
-  const { error } = await supabase.storage
-    .from('receipts')
-    .upload(filePath, file, {
-      contentType: file.type,
-      upsert: false,
-    })
-
-  if (error) throw new Error('Could not upload the receipt. Try again.')
-
-  return filePath
+  const id = uploadIds.get(file) ?? crypto.randomUUID()
+  uploadIds.set(file,id)
+  const headers: Record<string,string> = { 'Content-Type': file.type, 'x-upload-id':id }
+  if (capture && capture.revision > 0) { headers['x-capture-id'] = capture.id; headers['x-capture-revision'] = String(capture.revision) }
+  const response = await fetch('/api/receipts/upload', { method: 'PUT', headers, body: file })
+  if (!response.ok) throw new Error(response.status === 413 ? 'Receipt storage is full. Contact support before uploading more files.' : response.status === 409 ? 'This capture changed. Reopen it before saving.' : 'Could not upload the receipt. Try again.')
+  const data = await response.json()
+  if (typeof data.path !== 'string' || !/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/.test(data.path)) throw new Error('Invalid receipt response.')
+  return data.path
 }
 
 export async function getReceiptUrl(expense: Expense): Promise<string> {
-  const supabase = getSupabaseClient()
-  let path = expense.receipt_path
-  if (!path && expense.receipt_url) {
-    const legacy = new URL(expense.receipt_url)
-    const trusted = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!)
-    const prefix = '/storage/v1/object/sign/receipts/'
-    if (legacy.origin !== trusted.origin || !legacy.pathname.startsWith(prefix)) throw new Error('This receipt reference is not supported.')
-    path = decodeURIComponent(legacy.pathname.slice(prefix.length))
-  }
-  if (!path || path.includes('..') || path.startsWith('/') || path.includes('\\')) throw new Error('No valid receipt is attached.')
-  const { data, error } = await supabase.storage.from('receipts').createSignedUrl(path, 60)
-  if (error) throw new Error('Could not open this receipt. Check your access and try again.')
-  return data.signedUrl
+  const path = expense.receipt_path
+  if (!path || !/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/.test(path)) throw new Error('No valid receipt is attached.')
+  return `/api/receipts/${path}`
 }

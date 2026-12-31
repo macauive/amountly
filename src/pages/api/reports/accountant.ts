@@ -55,8 +55,7 @@ export default async function handler(request:NextApiRequest,response:NextApiRes
   try {
     const headers = nodeHeaders(request.headers)
     validateOrigin(headers)
-    const render = process.env.NEXT_PUBLIC_BACKEND === 'render'
-    const client = await reportClient(request,response)
+    const client = await reportClient(request)
     async function authorized() {
       const {data,error} = await client.auth.getUser()
       if (error || !data.user) throw new AiHttpError(401,'Sign in to continue')
@@ -71,11 +70,11 @@ export default async function handler(request:NextApiRequest,response:NextApiRes
     if (!release) {response.setHeader('Retry-After','5');return fail(429)}
     const deadline = Date.now()+45000
     const report = await loadWorkspaceReport(client,query.data,{ownerId:identity.id,period:accountantPacketPeriod(query.data),deadline})
-    const result = await withReceiptReader(identity,client,deadline,reader=>buildAccountantPacket({
+    const result = await withReceiptReader(identity,deadline,reader=>buildAccountantPacket({
       ...report,ownerId:identity.id,currency:query.data.currency,basis:query.data.basis,
-    },reader,{storageOrigin:process.env.NEXT_PUBLIC_SUPABASE_URL}))
+    },reader))
     // Recheck a revoked session/disabled profile before disclosing the archive.
-    if (render && (await requireIdentity(headers)).id !== identity.id) throw new AiHttpError(401,'Sign in to continue')
+    if ((await requireIdentity(headers)).id !== identity.id) throw new AiHttpError(401,'Sign in to continue')
     if ((await authorized()).id !== identity.id) throw new AiHttpError(401,'Sign in to continue')
     if (Date.now() > deadline || request.aborted) throw new Error('Packet unavailable')
     response.setHeader('Content-Type','application/zip')

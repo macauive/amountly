@@ -13,7 +13,7 @@ test('trigger, RLS, unique and invalid-column rejections have the same public st
   const load = loadApp({ '@/lib/platform/server': {
     identityToken: async () => '', privateDataOrigin: 'http://127.0.0.1:3001',
     requireIdentity: async () => ({ id: 'synthetic' }), validateOrigin: () => {},
-  } }, { NEXT_PUBLIC_BACKEND: 'render' })
+  } }, { })
   const { POST } = load('src/app/api/data/[...path]/route.ts')
   while (errors.length) {
     const response = await POST(new Request(origin + '/api/data/tax_filings', {

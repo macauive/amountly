@@ -67,19 +67,15 @@ async function main() {
     started = true
     sql(`
       create role anon; create role authenticated; create role service_role bypassrls;
-      create schema auth; create schema storage; create schema extensions;
+      create schema auth; create schema extensions;
       create table auth.users (id uuid primary key);
       create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb$$;
       create function auth.uid() returns uuid language sql stable as $$select (auth.jwt()->>'sub')::uuid$$;
       create function auth.role() returns text language sql stable as $$select auth.jwt()->>'role'$$;
-      create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
-      create table storage.objects (id uuid primary key, bucket_id text, name text);
-      alter table storage.objects enable row level security;
-      create function storage.foldername(text) returns text[] language sql immutable as $$select string_to_array($1, '/')$$;
-      grant usage on schema public, auth, storage to anon, authenticated, service_role;
+      grant usage on schema public, auth to anon, authenticated, service_role;
     `)
     if (!taxWorkspaceOnly) await checkOtpLimits()
-    const migrations = fs.readdirSync('supabase/migrations').filter(name => name.endsWith('.sql')).sort()
+    const migrations = fs.readdirSync('db/migrations').filter(name => name.endsWith('.sql')).sort()
     const workflowMigrations = migrations.filter(name => name >= '20260926021157' && name < '20261117')
     // fcddc0f contains the first eight workflow migrations. Rehearse only the
     // subsequent migrations against real data created by those commands.
@@ -89,7 +85,7 @@ async function main() {
       if (name.startsWith('020_')) {
         sql('grant select, insert, update, delete on all tables in schema public to authenticated; grant usage, select on all sequences in schema public to authenticated')
       }
-      try { sql(fs.readFileSync(path.join('supabase/migrations', name), 'utf8')) }
+      try { sql(fs.readFileSync(path.join('db/migrations', name), 'utf8')) }
       catch (error) { throw new Error(`Migration ${name} failed: ${error.stderr}`) }
     }
     sql(`
@@ -131,14 +127,14 @@ async function main() {
     // The previous schema accepted both bad workspace references.
     asUser(1, filingInsert(1, 101, 1400), true)
     asUser(6, filingInsert(6, 999, 1401), true)
-    const filingMigration = fs.readFileSync(path.join('supabase/migrations', taxWorkspace), 'utf8')
+    const filingMigration = fs.readFileSync(path.join('db/migrations', taxWorkspace), 'utf8')
     // Upgrade modes need the old RPC and fixture behavior until replay ends.
     const checkTaxWorkspace = () => {
       sql(filingMigration)
       sql(filingMigration)
-      sql(fs.readFileSync('supabase/migrations/20261230210000_workflow_consistency.sql','utf8'))
+      sql(fs.readFileSync('db/migrations/20261230210000_workflow_consistency.sql','utf8'))
       for (const name of migrations.filter(name => name > '20261230210000_workflow_consistency.sql')) {
-        sql(fs.readFileSync(path.join('supabase/migrations', name), 'utf8'))
+        sql(fs.readFileSync(path.join('db/migrations', name), 'utf8'))
       }
       assert.equal(asUser(1, `select organization_id from public.tax_filings where id='${id(1400)}'`), id(100))
       assert.equal(asUser(6, `select organization_id is null from public.tax_filings where id='${id(1401)}'`), 't')
@@ -199,7 +195,7 @@ async function main() {
       })
       const backup = path.join(root, 'committed-schema.dump')
       execFileSync(path.join(bin, 'pg_dump'), ['-h',socket,'-U','amountly_test','-d','postgres','-Fc','-f',backup], { stdio:'pipe' })
-      for (const name of incrementalMigrations) sql(fs.readFileSync(path.join('supabase/migrations', name), 'utf8'))
+      for (const name of incrementalMigrations) sql(fs.readFileSync(path.join('db/migrations', name), 'utf8'))
       const verifySnapshots = () => {
         for (const snapshot of snapshots) assert.equal(sql(snapshot.query), snapshot.before, `${snapshot.table}: incremental upgrade/retry changed existing data`)
       }
@@ -261,7 +257,7 @@ async function main() {
       })
       const backup = path.join(root, 'before-upgrade.dump')
       execFileSync(path.join(bin, 'pg_dump'), ['-h', socket, '-U', 'amountly_test', '-d', 'postgres', '-Fc', '-f', backup], { stdio: 'pipe' })
-      for (const name of workflowMigrations) sql(fs.readFileSync(path.join('supabase/migrations', name), 'utf8'))
+      for (const name of workflowMigrations) sql(fs.readFileSync(path.join('db/migrations', name), 'utf8'))
       for (const snapshot of snapshots) assert.equal(sql(snapshot.query), snapshot.before, `${snapshot.table}: upgrade changed historical values`)
       assert.equal(sql(`select owner_id from organizations where id='${id(988)}'`),id(989))
       assert.equal(sql(`select owner_id is null from workspaces where id='${id(988)}'`),'t')

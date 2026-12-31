@@ -1,63 +1,27 @@
 'use client'
 
-import { Suspense, useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useRouter } from 'next/navigation'
 import { Loader2, MailCheck, RotateCw } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { authCodeLength } from '@/lib/platform/otp-code'
-import { usesRenderBackend } from '@/lib/platform/config'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp'
 import { Label } from '@/components/ui/label'
 
-const OTP_LENGTH = usesRenderBackend ? authCodeLength : 8
-const VERIFICATION_TYPES = ['signup', 'email', 'magiclink', 'recovery', 'invite', 'email_change'] as const
+const OTP_LENGTH = authCodeLength
 
-type VerificationType = (typeof VERIFICATION_TYPES)[number]
-
-function getVerificationType(type: string | null): VerificationType {
-  return VERIFICATION_TYPES.find((verificationType) => verificationType === type) ?? 'signup'
-}
-
-function VerifyPageContent() {
+export default function VerifyPage() {
   const router = useRouter()
-  const searchParams = useSearchParams()
   const { verifyEmailOtp, resendVerification, isLoading } = useAuth()
   const [code, setCode] = useState('')
   const [email, setEmail] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [isResending, setIsResending] = useState(false)
-  const [isAutoVerifying, setIsAutoVerifying] = useState(false)
-
-  const tokenHash = searchParams?.get('token_hash')
-  const verificationType = useMemo(() => getVerificationType(searchParams?.get('type') ?? null), [searchParams])
-
-  useEffect(() => {
-    if (!tokenHash || isAutoVerifying) return
-
-    const run = async () => {
-      setIsAutoVerifying(true)
-      setError(null)
-      const result = await verifyEmailOtp({ tokenHash, type: verificationType })
-
-      if (result.error) {
-        setError(result.error)
-        setIsAutoVerifying(false)
-        return
-      }
-
-      setEmail('')
-
-      router.replace(result.nextPath)
-    }
-
-    void run()
-  }, [isAutoVerifying, router, tokenHash, verificationType, verifyEmailOtp])
-
   const handleVerify = async () => {
     if (!email) {
       setError('Add the email address you signed up with to verify your code.')
@@ -71,7 +35,7 @@ function VerifyPageContent() {
 
     setError(null)
     setNotice(null)
-    const result = await verifyEmailOtp({ email, token: code, type: 'signup' })
+    const result = await verifyEmailOtp({ email, token: code })
 
     if (result.error) {
       setError(result.error)
@@ -100,20 +64,18 @@ function VerifyPageContent() {
       return
     }
 
-    setNotice('We sent a fresh verification email. Use the latest code or link.')
+    setNotice('We sent a fresh verification email. Use the latest code.')
   }
 
   return (
     <Card className="w-full max-w-md">
       <CardHeader className="space-y-2 text-center">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
-          {isAutoVerifying ? <Loader2 className="h-6 w-6 animate-spin" /> : <MailCheck className="h-6 w-6" />}
+          <MailCheck className="h-6 w-6" />
         </div>
         <CardTitle className="text-2xl font-bold">Verify your email</CardTitle>
         <CardDescription>
-          {usesRenderBackend
-            ? `Enter the ${OTP_LENGTH}-digit code from your email to verify your account.`
-            : `Enter the ${OTP_LENGTH}-digit code from your email, or open the link we sent and we'll finish verification automatically.`}
+          Enter the {OTP_LENGTH}-digit code from your email to verify your account.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -165,8 +127,8 @@ function VerifyPageContent() {
         </div>
       </CardContent>
       <CardFooter className="flex flex-col gap-3">
-        <Button className="w-full" disabled={isLoading || isAutoVerifying} onClick={handleVerify}>
-          {(isLoading || isAutoVerifying) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+        <Button className="w-full" disabled={isLoading} onClick={handleVerify}>
+          {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
           Verify code
         </Button>
         <Button variant="outline" className="w-full" disabled={isResending || isLoading} onClick={handleResend}>
@@ -176,18 +138,8 @@ function VerifyPageContent() {
         <p className="text-center text-sm text-muted-foreground">
           Already verified? <Link href="/login" className="text-primary hover:underline">Back to sign in</Link>
         </p>
-        {usesRenderBackend && (
-          <Link href="/reset-password" className="text-sm text-primary hover:underline">Reset your password</Link>
-        )}
+        <Link href="/reset-password" className="text-sm text-primary hover:underline">Reset your password</Link>
       </CardFooter>
     </Card>
-  )
-}
-
-export default function VerifyPage() {
-  return (
-    <Suspense fallback={<Card className="h-72 w-full max-w-md animate-pulse" />}>
-      <VerifyPageContent />
-    </Suspense>
   )
 }

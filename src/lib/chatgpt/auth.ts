@@ -73,11 +73,8 @@ export async function requireMcpIdentity(request: Request) {
   })
 }
 
-export async function mcpClient(request: Request) {
-  // postgrest-js is also nested inside the legacy Supabase SDK; its private
-  // class fields differ by package identity, while this read-only contract is
-  // identical. Do not expose the larger Supabase auth/admin surface.
-  return await clientForIdentity(await requireMcpIdentity(request)) as unknown as ReviewClient
+export async function mcpClient(request: Request): Promise<ReviewClient> {
+  return await clientForIdentity(await requireMcpIdentity(request))
 }
 
 export function mcpAuthError(error: unknown) {

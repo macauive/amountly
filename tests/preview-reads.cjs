@@ -18,7 +18,7 @@ module.exports = function previewReads(sql,owner,tables) {
     create table public.bills(id uuid,user_id uuid,name text,amount numeric,currency text,due_date date,status text,notes text);
     create table public.vendor_bills(id uuid,user_id uuid,organization_id uuid,bill_number text,total numeric,currency text,due_date date,status text,notes text,vendor_id uuid);
     grant select on all tables in schema public to authenticated;`)
-  sql(fs.readFileSync('supabase/migrations/20261231120000_financial_reads.sql','utf8'))
+  sql(fs.readFileSync('db/migrations/20261231120000_financial_reads.sql','utf8'))
   return async function read(pool,command,input) {
     const client=await pool.connect()
     try {

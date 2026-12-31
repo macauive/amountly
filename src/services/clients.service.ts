@@ -1,5 +1,5 @@
 import { readPages } from '@/services/read-pages'
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import type { Client, CreateClientInput, UpdateClientInput } from '@/types/models'
 
 export interface ClientFilters {
@@ -8,8 +8,8 @@ export interface ClientFilters {
 }
 
 export async function getClients(filters?: ClientFilters): Promise<Client[]> {
-  const supabase = getSupabaseClient()
-  let query = supabase
+  const db = getBrowserClient()
+  let query = db
     .from('clients')
     .select('*')
     .is('archived_at', null)
@@ -25,8 +25,8 @@ export async function getClients(filters?: ClientFilters): Promise<Client[]> {
 }
 
 export async function getClient(id: string): Promise<Client | null> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('clients')
     .select('*')
     .eq('id', id)
@@ -37,8 +37,8 @@ export async function getClient(id: string): Promise<Client | null> {
 }
 
 export async function createClient(input: CreateClientInput): Promise<Client> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('clients')
     .insert(input)
     .select()
@@ -49,8 +49,8 @@ export async function createClient(input: CreateClientInput): Promise<Client> {
 }
 
 export async function updateClient(id: string, input: UpdateClientInput): Promise<Client> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('clients')
     .update(input)
     .eq('id', id)
@@ -62,8 +62,8 @@ export async function updateClient(id: string, input: UpdateClientInput): Promis
 }
 
 export async function archiveClient(id: string): Promise<void> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase
+  const db = getBrowserClient()
+  const { error } = await db
     .from('clients')
     .update({ archived_at: new Date().toISOString() })
     .eq('id', id)

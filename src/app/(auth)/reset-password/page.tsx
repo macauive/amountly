@@ -3,7 +3,6 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { requestPasswordReset, resetPassword } from '@/lib/platform/browser'
 import { authCodeLength, authCodePattern } from '@/lib/platform/otp-code'
-import { usesRenderBackend } from '@/lib/platform/config'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -27,7 +26,7 @@ export default function ResetPassword() {
     setBusy(false)
   }
   return <Card><CardHeader><CardTitle>Reset your password</CardTitle></CardHeader><CardContent>
-    {!usesRenderBackend ? <p>Password recovery is not available here yet.</p> : done ? <p>Your password has been reset. Sign in with your new password.</p> :
+    {done ? <p>Your password has been reset. Sign in with your new password.</p> :
       <form onSubmit={submit} className="space-y-4">
         <div><Label htmlFor="reset-email">Email</Label><Input id="reset-email" type="email" autoComplete="email" required maxLength={254} value={email} disabled={sent} onChange={e => setEmail(e.target.value)} /></div>
         {sent && <><div><Label htmlFor="reset-code">Verification code</Label><Input id="reset-code" inputMode="numeric" autoComplete="one-time-code" required pattern={authCodePattern} maxLength={authCodeLength} value={code} onChange={e => setCode(e.target.value)} /></div>

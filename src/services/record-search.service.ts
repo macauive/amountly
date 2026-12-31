@@ -1,5 +1,5 @@
 import { z } from 'zod/v3'
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import { recordFiltersSchema, recordKinds, searchRecordSchema, type RecordFilters } from '@/lib/record-search'
 
 const cursorSchema = z.object({
@@ -12,13 +12,12 @@ export const searchPageSize = 50
 export async function searchRecords(input:RecordFilters, today:string, after?:SearchCursor, signal?:AbortSignal) {
   const filters = recordFiltersSchema.parse(input)
   const cursor = cursorSchema.optional().parse(after)
-  const request = getSupabaseClient().rpc('search_records',{
+  const {data,error} = await getBrowserClient().rpc('search_records',{
     p_query:filters.q, p_start:filters.start || null, p_end:filters.end || null, p_today:z.string().date().parse(today),
     p_currency:filters.currency, p_kind:filters.kind, p_status:filters.status, p_receipt:filters.receipt,
     p_after_rank:cursor?.priority ?? null, p_after_date:cursor?.date ?? null,
     p_after_id:cursor?.id ?? null, p_after_kind:cursor?.kind ?? null,
-  })
-  const {data,error} = await (signal ? request.abortSignal(signal) : request)
+  }, signal)
   if (error) throw new Error('Search unavailable')
   const rows = z.array(cursorSchema.passthrough()).max(searchPageSize+1).parse(data)
   const records = rows.map(({priority,...record})=>searchRecordSchema.parse(record))

@@ -18,7 +18,7 @@ export default async function handler(request: NextApiRequest, response: NextApi
   try {
     // Use the user's cookie session and ordinary public key. Every query below
     // is subject to the same RLS as the browser; no privileged client is used.
-    const client = await reportClient(request,response)
+    const client = await reportClient(request)
     const { data: identity, error: authError } = await client.auth.getUser()
     if (authError || !identity.user) return failure(401)
     const { data: invoice, error } = await client.from('invoices')

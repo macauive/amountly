@@ -72,7 +72,7 @@ test('lifecycle database outage fails closed before the provider can issue token
       getAuth: () => ({ handler: async () => { providerCalls++; return Response.json({ access_token: 'must-not-issue' }) } }),
     },
     '@/lib/chatgpt/rate-owner': { oauthRateOwner: async () => null },
-  }, { NEXT_PUBLIC_BACKEND: 'render', AMOUNTLY_CHATGPT: 'enabled', AMOUNTLY_CHATGPT_DCR: 'enabled', AMOUNTLY_APP_ORIGIN: 'https://amountly.example' })
+  }, { AMOUNTLY_CHATGPT: 'enabled', AMOUNTLY_CHATGPT_DCR: 'enabled', AMOUNTLY_APP_ORIGIN: 'https://amountly.example' })
   const response = await load('src/app/api/auth/oauth2/[action]/route.ts').POST(new Request('https://amountly.example/api/auth/oauth2/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'refresh_token', client_id: 'amt_dcr_' + 'a'.repeat(43), refresh_token: 'amt_rt_' + 'b'.repeat(32) }),

@@ -33,18 +33,11 @@ function privatePath(path:string,ownerId:string) {
   if (!match || match[1] !== ownerId) throw new PacketIntegrityError('Invalid receipt reference')
   return {path,extension:match[2]}
 }
-function reference(expense:ExpenseEvidence,ownerId:string,storageOrigin?:string):{status:string;path?:string;extension?:string} {
+function reference(expense:ExpenseEvidence,ownerId:string):{status:string;path?:string;extension?:string} {
   if (expense.receipt_path) return {...privatePath(expense.receipt_path,ownerId),status:'included'}
   if (!expense.receipt_url) return {status:'none'}
-  // Legacy signed URLs are identifiers only. Never fetch a record-supplied URL.
-  if (!storageOrigin) return {status:'unsupported'}
-  let url:URL, configured:URL
-  try { url = new URL(expense.receipt_url); configured = new URL(storageOrigin) } catch { return {status:'unsupported'} }
-  const prefix = '/storage/v1/object/sign/receipts/'
-  if (url.origin !== configured.origin || url.username || url.password || !url.pathname.startsWith(prefix)) return {status:'unsupported'}
-  let path:string
-  try { path = decodeURIComponent(url.pathname.slice(prefix.length)) } catch { throw new PacketIntegrityError('Invalid receipt reference') }
-  return {...privatePath(path,ownerId),status:'included'}
+  // Never dereference a URL from an imported record.
+  return {status:'unsupported'}
 }
 function signature(bytes:Uint8Array,extension:string) {
   const starts = (values:number[]) => values.every((value,index)=>bytes[index]===value)
@@ -57,7 +50,7 @@ const csv = (rows:unknown[][]) => rows.map(row=>row.map(escapeCsvValue).join(','
 
 // Input comes from the authenticated report loader; validate again before any
 // original is read. A failure returns no partial archive or attachment headers.
-export async function buildAccountantPacket(report:AccountantReport,reader:ReceiptReader,options:{storageOrigin?:string}={}) {
+export async function buildAccountantPacket(report:AccountantReport,reader:ReceiptReader) {
   z.string().uuid().parse(report.ownerId)
   workspaceReportQuery.shape.currency.parse(report.currency)
   workspaceReportQuery.shape.basis.parse(report.basis)
@@ -74,7 +67,7 @@ export async function buildAccountantPacket(report:AccountantReport,reader:Recei
   const references = expenses.map(expense=>{
     if (expense.user_id !== report.ownerId || expense.currency !== report.currency || !ids.has(`expense:${expense.id}`)
       || expense.expense_date < report.period.start || expense.expense_date > report.period.end) throw new PacketIntegrityError('Invalid expense scope')
-    return reference(expense,report.ownerId,options.storageOrigin)
+    return reference(expense,report.ownerId)
   })
   if (new Set(expenses.map(expense=>expense.id)).size !== expenses.length || report.rows.filter(row=>row.type==='expense').length !== expenses.length) throw new PacketIntegrityError('Invalid expense index')
   if (expenses.filter(expense=>expense.receipt_path || expense.receipt_url).length > packetLimits.receipts) throw new PacketLimitError()

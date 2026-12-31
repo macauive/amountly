@@ -18,9 +18,9 @@ test('receipt upload carries saved capture revision, supports ordinary files, an
   let captured,status=201
   global.fetch=async (url,options)=>{captured={url,...options};return Response.json(status===201?{path}:{error:'safe failure'},{status})}
   try {
-    const {uploadReceipt}=loadApp({'@/lib/supabase':{getSupabaseClient:()=>({})},
+    const {uploadReceipt}=loadApp({'@/lib/platform/browser':{getBrowserClient:()=>({})},
       '@/services/review.service':{recordError:()=>assert.fail('No financial write expected')},
-    },{NEXT_PUBLIC_BACKEND:'render'})('src/services/expenses.service.ts')
+    },{})('src/services/expenses.service.ts')
     const selected=file()
     assert.equal(await uploadReceipt(selected,{id,revision:1}),path)
     assert.equal(captured.url,'/api/receipts/upload');assert.equal(captured.body,selected)
@@ -77,7 +77,7 @@ test('file client sends bytes without filename, supports cookie sessions, and va
   let captured, result = receipt
   global.fetch = async (url, options) => { captured = { url, ...options }; return Response.json({ result }) }
   try {
-    const { captureReceiptFromFile } = loadApp({ '@/lib/supabase': { getSupabaseClient: () => ({ auth: {
+    const { captureReceiptFromFile } = loadApp({ '@/lib/platform/browser': { getBrowserClient: () => ({ auth: {
       getSession: async () => ({ data: { session: { user: { id: 'synthetic' }, access_token: '' } }, error: null }),
     } }) } })('src/lib/expense-ai.ts')
     const selected = file()

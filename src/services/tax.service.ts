@@ -1,13 +1,13 @@
 import { TaxFilingStatus } from '@/types/enums'
 import { format } from 'date-fns'
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import type { TaxFiling, CreateTaxFilingInput, UpdateTaxFilingInput } from '@/types/models'
 
 export async function getTaxFilings(): Promise<TaxFiling[]> {
-  const supabase = getSupabaseClient()
+  const db = getBrowserClient()
   const rows: TaxFiling[] = []
   for (let offset = 0; ; offset += 200) {
-    const { data, error } = await supabase.from('tax_filings').select('*')
+    const { data, error } = await db.from('tax_filings').select('*')
       .order('due_date').order('id').range(offset, offset + 199)
     if (error) throw new Error('Could not load filing reminders.')
     rows.push(...(data ?? []) as TaxFiling[])
@@ -16,8 +16,8 @@ export async function getTaxFilings(): Promise<TaxFiling[]> {
 }
 
 export async function createTaxFiling(input: CreateTaxFilingInput): Promise<TaxFiling> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('tax_filings')
     .insert(input)
     .select()
@@ -28,8 +28,8 @@ export async function createTaxFiling(input: CreateTaxFilingInput): Promise<TaxF
 }
 
 export async function updateTaxFiling(id: string, input: UpdateTaxFilingInput, version: string): Promise<TaxFiling> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('tax_filings')
     .update(input)
     .eq('id', id)
@@ -42,8 +42,8 @@ export async function updateTaxFiling(id: string, input: UpdateTaxFilingInput, v
 }
 
 export async function deleteTaxFiling(id: string, version: string): Promise<void> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase
+  const db = getBrowserClient()
+  const { error } = await db
     .from('tax_filings')
     .delete()
     .eq('id', id)
@@ -61,6 +61,6 @@ export async function markTaxFilingFiled(id: string, version: string): Promise<T
 
 // Seed standard quarterly estimated tax deadlines for the current year
 export async function seedQuarterlyEstimates(year: number): Promise<void> {
-  const { error } = await getSupabaseClient().rpc('seed_quarterly_estimates', { p_year: year })
+  const { error } = await getBrowserClient().rpc('seed_quarterly_estimates', { p_year: year })
   if (error) throw new Error('Could not add filing reminders. Reload before retrying.')
 }

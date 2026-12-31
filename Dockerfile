@@ -4,12 +4,12 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev
 COPY . .
-ENV NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_BACKEND=render
+ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run lint && npm run build
 
 FROM node:24-bookworm-slim AS runtime
 WORKDIR /app
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_BACKEND=render
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 COPY --from=postgrest /bin/postgrest /usr/local/bin/postgrest
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static

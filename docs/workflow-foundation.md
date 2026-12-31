@@ -82,16 +82,7 @@ Verified locally:
 - Production-mode browser sign-in and a new synthetic $10 draft -> issue -> payment flow pass. A fresh production browser tab shows no console warnings/errors. The document dialog fits a 390px viewport without page overflow.
 - Local production-mode AI requests on `http://localhost:4174` reach the deliberately disabled-provider fallback (503); foreign origins are rejected (403). This validates authentication/origin/fallback handling, not paid provider generation. The production origin guard is intentionally strict: the `127.0.0.1` alias is not treated as `localhost` outside development.
 
-Repeatable local setup (requires the isolated Supabase CLI stack, Node, PostgreSQL tools, and Poppler):
-
-```sh
-node tests/local-app.cjs build
-node tests/local-app.cjs start
-# In another terminal:
-npm run test:release:local
-```
-
-Both build and start must receive the local public Supabase configuration because Next embeds public variables at build time. The helper obtains local CLI status without printing credentials, refuses a non-loopback Supabase URL, and disables the AI provider. The integration script also refuses non-local endpoints. It creates synthetic fixture accounts/records in the local stack and retains them for inspection; it never loads production `.env` configuration. Stop only this project's stack after testing and retain its volumes. The conflict migration was applied to the existing local database using SQL for iterative tests; disposable suites always apply all migration files from scratch.
+The historical setup has been retired. For current integration checks, see [Render validation](../README.md#validation-and-release). The following checklist records the pre-migration process.
 
 Still required before production rollout:
 

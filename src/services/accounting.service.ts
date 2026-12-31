@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import type {
   Account,
   CreateAccountInput,
@@ -13,8 +13,8 @@ import { AccountCategory, JournalEntryStatus } from '@/types/enums'
 // ─── Chart of Accounts ───────────────────────────────────────
 
 export async function getAccounts(): Promise<Account[]> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('accounts')
     .select('*')
     .order('code', { ascending: true })
@@ -24,8 +24,8 @@ export async function getAccounts(): Promise<Account[]> {
 }
 
 export async function createAccount(input: CreateAccountInput): Promise<Account> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('accounts')
     .insert({ ...input, balance: 0 })
     .select()
@@ -36,8 +36,8 @@ export async function createAccount(input: CreateAccountInput): Promise<Account>
 }
 
 export async function updateAccount(id: string, input: UpdateAccountInput): Promise<Account> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('accounts')
     .update(input)
     .eq('id', id)
@@ -49,8 +49,8 @@ export async function updateAccount(id: string, input: UpdateAccountInput): Prom
 }
 
 export async function deleteAccount(id: string): Promise<void> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase
+  const db = getBrowserClient()
+  const { error } = await db
     .from('accounts')
     .delete()
     .eq('id', id)
@@ -60,7 +60,7 @@ export async function deleteAccount(id: string): Promise<void> {
 
 // Seed US GAAP default chart of accounts for a new user
 export async function seedDefaultAccounts(userId: string): Promise<void> {
-  const supabase = getSupabaseClient()
+  const db = getBrowserClient()
 
   const defaults = [
     // Assets
@@ -101,15 +101,15 @@ export async function seedDefaultAccounts(userId: string): Promise<void> {
   ]
 
   const rows = defaults.map((a) => ({ ...a, user_id: userId, is_active: true, balance: 0 }))
-  const { error } = await supabase.from('accounts').insert(rows)
+  const { error } = await db.from('accounts').insert(rows)
   if (error) throw new Error(error.message)
 }
 
 // ─── Journal Entries ─────────────────────────────────────────
 
 export async function getJournalEntries(): Promise<JournalEntry[]> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('journal_entries')
     .select('*, lines:journal_entry_lines(*, account:accounts(*))')
     .order('date', { ascending: false })
@@ -122,19 +122,19 @@ export async function createJournalEntry(
   input: CreateJournalEntryInput,
   lines: Omit<CreateJournalEntryLineInput, 'journal_entry_id'>[]
 ): Promise<JournalEntry> {
-  const supabase = getSupabaseClient()
+  const db = getBrowserClient()
 
-  const { data: entry, error: entryError } = await supabase
+  const { data: entry, error: entryError } = await db
     .from('journal_entries')
     .insert(input)
     .select()
     .single()
 
-  if (entryError) throw new Error(entryError.message)
+  if (entryError || !entry) throw new Error('Could not create journal entry.')
 
   if (lines.length > 0) {
     const linesWithId = lines.map((l, i) => ({ ...l, journal_entry_id: entry.id, order: i }))
-    const { error: linesError } = await supabase.from('journal_entry_lines').insert(linesWithId)
+    const { error: linesError } = await db.from('journal_entry_lines').insert(linesWithId)
     if (linesError) throw new Error(linesError.message)
   }
 
@@ -142,8 +142,8 @@ export async function createJournalEntry(
 }
 
 export async function updateJournalEntry(id: string, input: UpdateJournalEntryInput): Promise<JournalEntry> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('journal_entries')
     .update(input)
     .eq('id', id)
@@ -155,8 +155,8 @@ export async function updateJournalEntry(id: string, input: UpdateJournalEntryIn
 }
 
 export async function deleteJournalEntry(id: string): Promise<void> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase
+  const db = getBrowserClient()
+  const { error } = await db
     .from('journal_entries')
     .delete()
     .eq('id', id)
@@ -165,10 +165,10 @@ export async function deleteJournalEntry(id: string): Promise<void> {
 }
 
 export async function postJournalEntry(id: string, lines: { account_id: string; debit: number; credit: number }[]): Promise<void> {
-  const supabase = getSupabaseClient()
+  const db = getBrowserClient()
 
   // Mark entry as posted
-  const { error: postError } = await supabase
+  const { error: postError } = await db
     .from('journal_entries')
     .update({ status: JournalEntryStatus.posted })
     .eq('id', id)
@@ -177,13 +177,13 @@ export async function postJournalEntry(id: string, lines: { account_id: string; 
 
   // Update account balances for each line
   for (const line of lines) {
-    const { data: account, error: fetchError } = await supabase
+    const { data: account, error: fetchError } = await db
       .from('accounts')
       .select('balance, category')
       .eq('id', line.account_id)
       .single()
 
-    if (fetchError) continue
+    if (fetchError || !account) continue
 
     // Debit increases assets/expenses, decreases liabilities/equity/revenue
     // Credit increases liabilities/equity/revenue, decreases assets/expenses
@@ -192,7 +192,7 @@ export async function postJournalEntry(id: string, lines: { account_id: string; 
       ? line.debit - line.credit
       : line.credit - line.debit
 
-    await supabase
+    await db
       .from('accounts')
       .update({ balance: (account.balance || 0) + netChange })
       .eq('id', line.account_id)
@@ -200,9 +200,9 @@ export async function postJournalEntry(id: string, lines: { account_id: string; 
 }
 
 export async function generateEntryNumber(): Promise<string> {
-  const supabase = getSupabaseClient()
+  const db = getBrowserClient()
   const year = new Date().getFullYear()
-  const { count } = await supabase
+  const { count } = await db
     .from('journal_entries')
     .select('*', { count: 'exact', head: true })
 

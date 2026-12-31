@@ -68,7 +68,8 @@ test('SMTP failure is generic and always closes the transport', async () => {
 
 test('verification UI accepts the active backend code length and submits the received code', async () => {
   const React = require('react')
-  for (const [backend, code] of [['render', '12345678'], ['supabase', '12345678']]) {
+  {
+    const code = '12345678'
     const states = [code, 'recipient@example.invalid', null, null, false, false]
     const submitted = [], routes = []
     const load = loadApp({
@@ -82,9 +83,9 @@ test('verification UI accepts the active backend code length and submits the rec
       '@/contexts/AuthContext': { useAuth: () => ({ isLoading: false, verifyEmailOtp: async values => {
         submitted.push(values); return { error: null, nextPath: '/account-type' }
       } }) },
-    }, { NEXT_PUBLIC_BACKEND: backend })
+    })
     const page = load('src/app/(auth)/verify/page.tsx').default()
-    const tree = page.props.children.type()
+    const tree = page
     const nodes = []
     function visit(node) {
       if (Array.isArray(node)) return node.forEach(visit)
@@ -95,7 +96,7 @@ test('verification UI accepts the active backend code length and submits the rec
     assert.equal(nodes.find(node => node.props?.id === 'verification-code').props.maxLength, code.length)
     const button = nodes.find(node => node.props?.onClick && JSON.stringify(node.props.children).includes('Verify code'))
     await button.props.onClick()
-    assert.deepEqual(JSON.parse(JSON.stringify(submitted)), [{ email: 'recipient@example.invalid', token: code, type: 'signup' }])
+    assert.deepEqual(JSON.parse(JSON.stringify(submitted)), [{ email: 'recipient@example.invalid', token: code }])
     assert.deepEqual(routes, ['/account-type'])
   }
 })

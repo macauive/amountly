@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import type { TimeEntry, CreateTimeEntryInput, UpdateTimeEntryInput } from '@/types/models'
 import { TimeEntrySource } from '@/types/enums'
 
@@ -10,8 +10,8 @@ export interface TimeEntryFilters {
 }
 
 export async function getTimeEntries(filters?: TimeEntryFilters): Promise<TimeEntry[]> {
-  const supabase = getSupabaseClient()
-  let query = supabase
+  const db = getBrowserClient()
+  let query = db
     .from('time_entries')
     .select('*, project:projects(*), task:tasks(*), billing_links:invoice_time_links(invoice_id,released_at)')
     .order('start_at', { ascending: false }).order('id')
@@ -40,8 +40,8 @@ export async function getTimeEntries(filters?: TimeEntryFilters): Promise<TimeEn
 }
 
 export async function getTimeEntry(id: string): Promise<TimeEntry | null> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('time_entries')
     .select('*, project:projects(*), task:tasks(*)')
     .eq('id', id)
@@ -52,8 +52,8 @@ export async function getTimeEntry(id: string): Promise<TimeEntry | null> {
 }
 
 export async function createTimeEntry(input: Omit<CreateTimeEntryInput, 'source'>): Promise<TimeEntry> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('time_entries')
     .insert({ ...input, source: TimeEntrySource.web })
     .select()
@@ -64,8 +64,8 @@ export async function createTimeEntry(input: Omit<CreateTimeEntryInput, 'source'
 }
 
 export async function updateTimeEntry(id: string, input: UpdateTimeEntryInput): Promise<TimeEntry> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('time_entries')
     .update(input)
     .eq('id', id)
@@ -77,8 +77,8 @@ export async function updateTimeEntry(id: string, input: UpdateTimeEntryInput): 
 }
 
 export async function deleteTimeEntry(id: string): Promise<void> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase
+  const db = getBrowserClient()
+  const { error } = await db
     .from('time_entries')
     .delete()
     .eq('id', id)

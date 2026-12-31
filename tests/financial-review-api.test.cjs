@@ -13,8 +13,9 @@ test('production never enables synthetic bypass; default disabled; account auth 
  const prod=loadApp({},{...env,NODE_ENV:'production'})('src/app/api/financial-review/route.ts')
  assert.equal((await prod.POST(request())).status,404)
  const disabled=loadApp()('src/app/api/financial-review/route.ts');assert.equal((await disabled.POST(request())).status,404)
- const account=loadApp({},{NODE_ENV:'development',AMOUNTLY_REVIEW_MODE:'account'})('src/app/api/financial-review/route.ts')
- assert.equal((await account.POST(request())).status,401)
+ const account=loadApp({'@/lib/platform/auth':{getAuth:()=>({api:{getSession:async()=>null}})}},{NODE_ENV:'development',AMOUNTLY_APP_ORIGIN:'http://localhost:4180',AMOUNTLY_REVIEW_MODE:'account'})('src/app/api/financial-review/route.ts')
+ assert.equal((await account.POST(request())).status,403)
+ assert.equal((await account.POST(request(period,{origin:'http://localhost:4180'}))).status,401)
 })
 test('disabled agent returns 404 and invalid requests preserve client statuses without starting OpenAI',async()=>{
  const path='src/app/api/financial-review/agent/route.ts'
@@ -52,7 +53,7 @@ test('core supporting records use authenticated access without enabling financia
  const loader=loadApp({
   '@/lib/ai/server':{...loadApp()('src/lib/ai/server.ts'),authorizeAiRequest:async()=>owner},
   '@/lib/financial-review/service':{...loadApp()('src/lib/financial-review/service.ts'),readSourceRecord:async(client,input)=>{assert.equal(client,owner);assert.equal(input.id,row.id);called++;return row}},
- },{NODE_ENV:'production',NEXT_PUBLIC_BACKEND:'render'})
+ },{NODE_ENV:'production',})
  const response=await loader('src/app/api/financial-review/record/route.ts').POST(request({kind:'expenses',id:row.id}))
  assert.equal(response.status,200);assert.equal((await response.json()).date,'2026-01-01');assert.equal(called,1)
 })

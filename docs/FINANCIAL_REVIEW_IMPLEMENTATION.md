@@ -10,9 +10,9 @@ The scoped read service, deterministic calculations, synthetic fixtures, bounded
 
 ## Architecture and boundaries
 
-`src/lib/financial-review` contains shared schemas, scoped database reads, deterministic calculations, and agent coordination. The in-app review calls the HTTP service directly; future iOS clients can call the bearer-authenticated HTTP API. Existing receipt extraction, invoice-reminder drafting, and dashboard Responses code are unchanged.
+`src/lib/financial-review` contains shared schemas, scoped database reads, deterministic calculations, and agent coordination. The in-app review uses the same-origin HTTP API and the Better Auth session cookie. The MCP endpoint separately verifies OAuth access. Existing receipt extraction, invoice-reminder drafting, and dashboard Responses code are unchanged.
 
-Every account request verifies the Supabase user and active profile, uses that user's non-privileged client and RLS, gates resource types by capabilities, adds explicit ownership filters, and rechecks returned ownership. Expenses belong to users rather than directly to organizations: team review resolves bounded owner IDs from scoped profiles and reads expenses in batches of 100 owners, while supporting records recheck the owner's profile. Inputs accept dates and currency, never an owner/organization identifier or SQL. Reads select only needed columns, paginate, and fail closed at 2,000 rows per resource or 512 KB of review output. Source labels are bounded to 160 characters. No partial totals on read/validation/limit failure. Nested payment reversals follow the existing invoice calculation. Descriptions remain untrusted text. Receipt paths/URLs stay server-side; only presence affects findings.
+Every account request verifies the Better Auth session and active profile, uses that user's non-privileged client and RLS, gates resource types by capabilities, adds explicit ownership filters, and rechecks returned ownership. Expenses belong to users rather than directly to organizations: team review resolves bounded owner IDs from scoped profiles and reads expenses in batches of 100 owners, while supporting records recheck the owner's profile. Inputs accept dates and currency, never an owner/organization identifier or SQL. Reads select only needed columns, paginate, and fail closed at 2,000 rows per resource or 512 KB of review output. Source labels are bounded to 160 characters. No partial totals on read/validation/limit failure. Nested payment reversals follow the existing invoice calculation. Descriptions remain untrusted text. Receipt paths/URLs stay server-side; only presence affects findings.
 
 Date semantics: invoice balances/bill states are current. Overdue means due date before the as-of day (UTC for account mode). Obligations include past due and the next seven days inclusive. Selected period (maximum 31 inclusive days) controls expenses. Expenses include non-archived, non-rejected records; this is a review, not an accounting statement. Currency is never combined. Unusual means at least three prior category observations in 90 days, amount at least three times their median and at least 100 currency units. Missing references and unusual amounts are review flags, not judgments of legitimacy.
 
@@ -23,7 +23,7 @@ Date semantics: invoice balances/bill states are current. Overdue means due date
 - Open `http://localhost:4180/review-preview` for the in-app synthetic review. The synthetic fixture clock is 2026-09-29.
 - For a bounded synthetic agent preview, retain `OPENAI_API_KEY` in the ignored local `.env.local` and start with `AMOUNTLY_SYNTHETIC_AGENT=enabled`. Optional `OPENAI_REVIEW_MODEL` overrides the existing `OPENAI_MODEL`; both the review-agent fallback and existing AI capture/drafting fallback are `gpt-6-luna`.
 - The SDK is pinned to `openai@7.25.0`; the documented minimum for Agents API TypeScript is 7.15.0. SDK installation alone does not prove account access. Required project permissions are `api.agents.read`, `api.agents.write`, and `api.responses.write`. Live testing additionally required List models Read (`api.model.read` / `model.read`) for the service's model lookup. These narrow key settings were saved during troubleshooting; the application itself does not modify permissions.
-- Synthetic mode is rejected outside development or off the loopback hostname. Default mode is disabled. `AMOUNTLY_REVIEW_MODE=account` enables the existing Supabase bearer-authenticated read service, but must not be used with customer data during initial development. The agent route refuses account mode regardless of API key.
+- Synthetic mode is rejected outside development or off the loopback hostname. Default mode is disabled. `AMOUNTLY_REVIEW_MODE=account` enables the cookie-authenticated Render read service, but must not be used with customer data during initial development. The agent route refuses account mode regardless of API key.
 
 ## Agents API constraints, checked against official docs
 
@@ -109,14 +109,6 @@ Verified after the fix:
 - `npm run test:release:local`: passed all existing release checks, including actual receipt upload/signing/expiry, PDF and CSV routes, 1,005-row pagination, financial workflows, concurrent updates, retry identities, corrections, and tenant isolation.
 - `node --test tests/*.test.cjs`: 75 passed. `npm run lint` and the local production build passed.
 
-Both local integration commands support `AMOUNTLY_TEST_SUPABASE_WORKDIR` to select the isolated stack. The helper accepts only the fixed loopback API endpoints on ports 54321 or 55321, reads local CLI credentials into memory, and never loads `.env` files. Synthetic test fixtures are retained locally. The current QA workdir path is recorded locally in `/tmp/amountly-review-qa-workdir`; it is not a secret.
+## Current local verification
 
-To rerun against the running QA stack:
-
-```sh
-export AMOUNTLY_TEST_SUPABASE_WORKDIR="$(cat /tmp/amountly-review-qa-workdir)"
-npm run test:financial-review:local
-npm run test:release:local
-```
-
-To rebuild/restart the local app, use `AMOUNTLY_REVIEW_MODE=account node tests/local-app.cjs build`, followed by the same command with `start`, with the workdir variable set. The workdir configuration/migrations are local test setup; production environment flags remain unchanged.
+Use [the Render integration runner](../README.md#validation-and-release). It tests account review and supporting records with real cookie sessions, a disposable PostgreSQL database and the production application image. The provider stays disabled.

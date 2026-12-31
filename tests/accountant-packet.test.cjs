@@ -5,13 +5,13 @@ const loadApp = require('./load-app.cjs')
 
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const ownerId = uuid(900)
-const storageOrigin = 'https://synthetic-project.supabase.invalid'
+const storageOrigin = 'https://synthetic-project.invalid'
 const mib = 1024 * 1024
 const period = { start: '2026-04-01', end: '2027-03-31', endExclusive: '2027-04-01' }
 const query = { year: '2026', month: '4', currency: 'USD', basis: 'cash', start: period.start, end: period.end }
 
 function packetLibrary(env = {}) {
-  return loadApp({}, { NEXT_PUBLIC_SUPABASE_URL: storageOrigin, ...env })('src/lib/accountant-packet.ts')
+  return loadApp({}, { ...env })('src/lib/accountant-packet.ts')
 }
 
 function image(kind = 'png', size) {
@@ -145,20 +145,6 @@ test('a missing reference and an unavailable original are explicit in the receip
   assert.ok(index.every(row => Object.values(row).some(value => /missing|not_attached|none|unavailable/i.test(value))))
 })
 
-test('legacy signed URLs resolve only a trusted own storage path and never fetch a URL', async () => {
-  const { buildAccountantPacket } = packetLibrary()
-  const path = `${ownerId}/${uuid(101)}.png`
-  const row = expense(1, { receipt_path: null, receipt_url: `${storageOrigin}/storage/v1/object/sign/receipts/${path}?token=synthetic-legacy-query` })
-  const calls = []
-  const files = archive(await buildAccountantPacket(report([row]), async value => {
-    calls.push(value); return { bytes: image(), mime: 'image/png' }
-  }, { storageOrigin }))
-  assert.deepEqual(calls, [path])
-  assert.ok(files[`receipts/${row.id}.png`])
-  assert.equal(strFromU8(files['receipt-index.csv']).includes('synthetic-legacy-query'), false)
-  assert.equal(strFromU8(files['records.csv']).includes(storageOrigin), false)
-})
-
 test('untrusted legacy references are indexed as unsupported without reading an original', async () => {
   const { buildAccountantPacket } = packetLibrary()
   const path = `${ownerId}/${uuid(101)}.png`
@@ -166,11 +152,11 @@ test('untrusted legacy references are indexed as unsupported without reading an 
     `https://untrusted.invalid/storage/v1/object/sign/receipts/${path}`,
     `${storageOrigin}:444/storage/v1/object/sign/receipts/${path}`,
     `${storageOrigin}/storage/v1/object/public/receipts/${path}`,
-    `http://synthetic-project.supabase.invalid/storage/v1/object/sign/receipts/${path}`,
+    `http://synthetic-project.invalid/storage/v1/object/sign/receipts/${path}`,
     'not a URL',
   ]) {
     let reads = 0
-    const files = archive(await buildAccountantPacket(report([expense(1, { receipt_path: null, receipt_url: url })]), async () => { reads++; throw new Error('Must not read') }, { storageOrigin }))
+    const files = archive(await buildAccountantPacket(report([expense(1, { receipt_path: null, receipt_url: url })]), async () => { reads++; throw new Error('Must not read') }))
     assert.equal(reads, 0)
     assert.match(strFromU8(files['receipt-index.csv']), /unsupported/i)
     assert.equal(strFromU8(files['receipt-index.csv']).includes(url), false)
@@ -192,14 +178,6 @@ test('foreign receipt ownership and invalid private paths fail before reading a 
   }
   let reads = 0
   await assert.rejects(buildAccountantPacket(report([expense(1, { user_id: uuid(901) })]), async () => { reads++; return null }), PacketIntegrityError)
-  assert.equal(reads, 0)
-})
-
-test('a trusted legacy reference cannot cross receipt owners', async () => {
-  const { buildAccountantPacket, PacketIntegrityError } = packetLibrary()
-  let reads = 0
-  const row = expense(1, { receipt_path: null, receipt_url: `${storageOrigin}/storage/v1/object/sign/receipts/${uuid(901)}/${uuid(101)}.png` })
-  await assert.rejects(buildAccountantPacket(report([row]), async () => { reads++; return null }, { storageOrigin }), PacketIntegrityError)
   assert.equal(reads, 0)
 })
 

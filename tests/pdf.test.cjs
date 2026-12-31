@@ -23,7 +23,7 @@ async function requestPdf(options = {}) {
     },
   }
   const load = appLoader({
-    '@supabase/ssr': { createServerClient: () => { clients++; return client } },
+    '@/lib/platform/report-client': { reportClient: () => { clients++; return client } },
     '@react-pdf/renderer': { renderToBuffer: async () => { renders++; throw Error('private renderer detail') } },
     '@/components/InvoicePDF': { InvoicePDF: () => null },
   })

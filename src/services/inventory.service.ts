@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import type { InventoryItem, CreateInventoryItemInput, UpdateInventoryItemInput } from '@/types/models'
 import { StockStatus } from '@/types/enums'
 
@@ -9,8 +9,8 @@ export function computeStockStatus(quantity: number, reorderPoint: number): Stoc
 }
 
 export async function getInventoryItems(): Promise<InventoryItem[]> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('inventory_items')
     .select('*, supplier:vendors(*)')
     .order('name', { ascending: true })
@@ -20,8 +20,8 @@ export async function getInventoryItems(): Promise<InventoryItem[]> {
 }
 
 export async function createInventoryItem(input: CreateInventoryItemInput): Promise<InventoryItem> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('inventory_items')
     .insert({
       ...input,
@@ -38,8 +38,8 @@ export async function updateInventoryItem(
   id: string,
   input: UpdateInventoryItemInput
 ): Promise<InventoryItem> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('inventory_items')
     .update(input)
     .eq('id', id)
@@ -51,8 +51,8 @@ export async function updateInventoryItem(
 }
 
 export async function deleteInventoryItem(id: string): Promise<void> {
-  const supabase = getSupabaseClient()
-  const { error } = await supabase.from('inventory_items').delete().eq('id', id)
+  const db = getBrowserClient()
+  const { error } = await db.from('inventory_items').delete().eq('id', id)
   if (error) throw new Error(error.message)
 }
 

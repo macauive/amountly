@@ -7,7 +7,7 @@ const version = '2026-10-07T16:00:00.123456+00:00'
 
 function service(error = null) {
   const calls = []
-  const api = loadApp({ '@/lib/supabase': { getSupabaseClient: () => ({
+  const api = loadApp({ '@/lib/platform/browser': { getBrowserClient: () => ({
     rpc: async (name, args) => { calls.push({ name, args }); return { error } },
   }) } })('src/services/review.service.ts')
   return { api, calls }
@@ -63,7 +63,6 @@ function dataRoute() {
   }
   try {
     const api = loadApp({
-      '@/lib/platform/config': { usesRenderBackend: true },
       '@/lib/ai/server': { AiHttpError: BoundaryError },
       '@/lib/platform/server': {
         privateDataOrigin: 'http://127.0.0.1:1', identityToken: async () => 'synthetic-server-identity',

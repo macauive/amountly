@@ -6,7 +6,7 @@ This local candidate replaces the earlier reversible client-discovery experiment
 
 DCR is the sole client-registration method. The client-document discovery plugin, resolver, dependency, configuration switch and signed-client-assertion request fields have been removed. Legacy URL client IDs are rejected for authorization, token exchange/refresh, revocation and MCP access. Existing users with those connections must reconnect through DCR after a future deployment.
 
-The integration still requires `NEXT_PUBLIC_BACKEND=render`, `AMOUNTLY_CHATGPT=enabled` and `AMOUNTLY_CHATGPT_DCR=enabled`. Disabling DCR returns 404 for registration and removes its discovery endpoint. There is no alternate registration fallback.
+The integration still requires `AMOUNTLY_CHATGPT=enabled` and `AMOUNTLY_CHATGPT_DCR=enabled`. Disabling DCR returns 404 for registration and removes its discovery endpoint. There is no alternate registration fallback.
 
 Discovery advertises `/api/auth/oauth2/register`, S256 and public-client `none` authentication. Registration stores an opaque `amt_dcr_` client ID with the pinned Better Auth 1.7.7 provider. The ID format is only an input gate: the provider must still resolve the stored client and validate its callbacks, PKCE, consent, scopes, resource and token state.
 

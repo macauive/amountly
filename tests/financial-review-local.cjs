@@ -1,14 +1,8 @@
-// Real Auth + PostgREST + application HTTP tests. Synthetic fixtures stay local.
+// Real Better Auth, PostgreSQL, PostgREST and HTTP against the local Render image.
 const assert = require('node:assert/strict')
-const { randomUUID, randomBytes, createHmac } = require('node:crypto')
-const { createClient } = require('@supabase/supabase-js')
+const { randomUUID, randomBytes } = require('node:crypto')
 const loadApp = require('./load-app.cjs')
-const s = require('./local-supabase.cjs')()
-const appOrigin = process.env.AMOUNTLY_TEST_APP_ORIGIN || 'http://localhost:4174'
-if (!['http://localhost:4174', 'http://127.0.0.1:4174'].includes(appOrigin)) throw Error('Refusing non-local app')
-const options = { auth: { persistSession: false, autoRefreshToken: false } }
-const admin = createClient(s.API_URL, s.SERVICE_ROLE_KEY, options)
-const clients = []
+const { appOrigin, origin, createUser, login, seed, setAccess, expire, finish } = require('./local-render.cjs')
 async function ok(promise, label) {
   const result = await promise
   assert.ok(!result.error, `${label}: ${result.error?.code || 'failed'}`)
@@ -16,14 +10,13 @@ async function ok(promise, label) {
 }
 async function account(type, organizationId) {
   const email = `review-${randomUUID()}@example.invalid`, password = `Qa9!${randomBytes(24).toString('base64url')}`
-  const { user } = await ok(admin.auth.admin.createUser({ email, password, email_confirm: true }), 'create local identity')
-  const client = createClient(s.API_URL, s.ANON_KEY, options); clients.push(client)
-  const { session } = await ok(client.auth.signInWithPassword({ email, password }), 'sign in locally')
+  const user = await createUser(email, password)
+  const client = await login(user, password)
   let org = organizationId ? { id: organizationId } : null
   if (org) {
-    await ok(admin.from('users').insert({ id: user.id, email, name: 'Synthetic member', account_type: type, role: 'MEMBER', organization_id: org.id }), 'seed local member')
+    await seed('users', { id: user.id, email, name: 'Synthetic member', account_type: type, role: 'MEMBER', organization_id: org.id })
   } else {
-    const profile = loadApp({ '@/lib/supabase': { getSupabaseClient: () => client } })('src/services/profile.service.ts')
+    const profile = loadApp({ '@/lib/platform/browser': { getBrowserClient: () => client } })('src/services/profile.service.ts')
     await profile.ensureOwnProfile(user, type)
     await ok(client.rpc('set_own_account_type', { account_type_param: type }), 'choose local account type')
     if (type === 'business') {
@@ -31,15 +24,15 @@ async function account(type, organizationId) {
       await ok(client.from('users').update({ organization_id: org.id, role: 'OWNER' }).eq('id', user.id), 'set local owner')
     }
   }
-  return { client, user, org, token: session.access_token }
+  return { client, user, org }
 }
 const today = new Date().toISOString().slice(0, 10)
 const shift = days => new Date(Date.parse(`${today}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10)
 const period = { start: shift(-6), end: today, currency: 'USD' }
 async function request(actor, path, body, expected = 200, extraHeaders = {}) {
   const response = await fetch(appOrigin + path, { method: 'POST', headers: {
-    'content-type': 'application/json', origin: appOrigin,
-    ...(actor ? { authorization: `Bearer ${actor.token}` } : {}), ...extraHeaders,
+    'content-type': 'application/json', origin,
+    ...(actor ? { cookie: actor.client.cookie } : {}), ...extraHeaders,
   }, body: JSON.stringify(body) })
   assert.equal(response.status, expected, `${path} returned ${response.status}, expected ${expected}`)
   assert.match(response.headers.get('cache-control'), /no-store/)
@@ -49,22 +42,22 @@ const review = (actor, input = period, status = 200, headers) => request(actor, 
 const record = (actor, kind, id, status = 200) => request(actor, '/api/financial-review/record', { kind, id }, status)
 const scope = actor => ({ user_id: actor.org ? null : actor.user.id, organization_id: actor.org?.id || null })
 async function invoice(actor, total, suffix, overrides = {}) {
-  const customer = await ok(admin.from('clients').insert({ ...scope(actor), name: 'Synthetic review client' }).select().single(), 'seed client')
-  return ok(admin.from('invoices').insert({ ...scope(actor), client_id: customer.id, invoice_number: `REVIEW-${suffix}`, total, subtotal: total,
-    currency: 'USD', status: 'SENT', issue_date: shift(-20), due_date: shift(-1), ...overrides }).select().single(), 'seed invoice')
+  const customer = await seed('clients', { ...scope(actor), name: 'Synthetic review client' })
+  return seed('invoices', { ...scope(actor), client_id: customer.id, invoice_number: `REVIEW-${suffix}`, total, subtotal: total,
+    currency: 'USD', status: 'SENT', issue_date: shift(-20), due_date: shift(-1), ...overrides })
 }
 async function expense(actor, amount, overrides = {}) {
-  return ok(admin.from('expenses').insert({ user_id: actor.user.id, amount,
-    currency: 'USD', expense_date: today, description: 'Synthetic review expense', category: 'OFFICE_SUPPLIES', status: 'DRAFT', ...overrides }).select().single(), 'seed expense')
+  return seed('expenses', { user_id: actor.user.id, amount,
+    currency: 'USD', expense_date: today, description: 'Synthetic review expense', category: 'OFFICE_SUPPLIES', status: 'DRAFT', ...overrides })
 }
 async function main() {
   const owner = await account('business'), outsider = await account('business')
   const member = await account('business', owner.org.id), personal = await account('personal'), freelancer = await account('freelancer')
   const issued = await invoice(owner, 1000, 'PARTIAL')
-  const payments = await ok(admin.from('invoice_payments').insert([250, 100].map(amount => ({ id: randomUUID(), invoice_id: issued.id,
-    amount, paid_on: today, method: 'other', recorded_by: owner.user.id }))).select(), 'seed payments')
-  await ok(admin.from('invoice_payment_reversals').insert({ id: randomUUID(), payment_id: payments.find(p => Number(p.amount) === 100).id,
-    reason: 'Synthetic correction', recorded_by: owner.user.id }), 'seed reversed receipt')
+  const payments = await seed('invoice_payments', [250, 100].map(amount => ({ id: randomUUID(), invoice_id: issued.id,
+    amount, paid_on: today, method: 'other', recorded_by: owner.user.id })))
+  await seed('invoice_payment_reversals', { id: randomUUID(), payment_id: payments.find(p => Number(p.amount) === 100).id,
+    reason: 'Synthetic correction', recorded_by: owner.user.id })
   await invoice(owner, 999, 'DRAFT', { status: 'DRAFT' })
   await invoice(owner, 999, 'PAID', { status: 'PAID' })
   await invoice(owner, 999, 'CANCELLED', { status: 'CANCELLED' })
@@ -79,14 +72,14 @@ async function main() {
   await expense(owner, 999, { expense_date: shift(1) })
   await expense(owner, 999, { currency: 'EUR' })
   for (const days of [-7, -8, -9]) await expense(owner, 40, { expense_date: shift(days) })
-  const vendor = await ok(admin.from('vendors').insert({ user_id: owner.user.id, organization_id: owner.org.id, name: 'Synthetic review supplier' }).select().single(), 'seed supplier')
-  const vendorRows = await ok(admin.from('vendor_bills').insert([
+  const vendor = await seed('vendors', { user_id: owner.user.id, organization_id: owner.org.id, name: 'Synthetic review supplier' })
+  const vendorRows = await seed('vendor_bills', [
     { total: 900, status: 'upcoming', due_date: shift(2) }, { total: 999, status: 'paid', due_date: today },
     { total: 999, status: 'cancelled', due_date: today }, { total: 999, status: 'upcoming', due_date: shift(8) },
   ].map((row, i) => ({ user_id: owner.user.id, organization_id: owner.org.id, vendor_id: vendor.id, bill_number: `REVIEW-${i}`,
-    date: today, currency: 'USD', subtotal: row.total, ...row }))).select(), 'seed obligations')
-  await ok(admin.from('bills').insert({ user_id: personal.user.id, name: 'Synthetic personal bill', payee: 'Synthetic payee', amount: 65, currency: 'USD',
-    due_date: shift(-1), status: 'upcoming', recurrence: 'once', category: 'other' }), 'seed personal bill')
+    date: today, currency: 'USD', subtotal: row.total, ...row })))
+  await seed('bills', { user_id: personal.user.id, name: 'Synthetic personal bill', payee: 'Synthetic payee', amount: 65, currency: 'USD',
+    due_date: shift(-1), status: 'upcoming', recurrence: 'once', category: 'other' })
   const freeInvoice = await invoice(freelancer, 150, 'FREELANCE')
 
   const result = await review(owner)
@@ -122,28 +115,26 @@ async function main() {
 
   await review(null, period, 401)
   await record(null, 'invoices', issued.id, 401)
-  const part = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-  const expired = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: owner.user.id, aud: 'authenticated', role: 'authenticated', exp: 1 })}`
-  const expiredActor = { token: `${expired}.${createHmac('sha256', s.JWT_SECRET).update(expired).digest('base64url')}` }
+  const expiredActor = await account('personal')
+  await expire(expiredActor.user.id)
   await review(expiredActor, period, 401); await record(expiredActor, 'invoices', issued.id, 401)
   await review(owner, period, 403, { origin: 'https://example.invalid' })
   await review(owner, { ...period, userId: outsider.user.id }, 400)
-  await ok(admin.from('users').update({ is_active: false }).eq('id', owner.user.id), 'disable local actor')
+  await setAccess(owner.user.id,false)
   await review(owner, period, 403); await record(owner, 'invoices', issued.id, 403)
-  await ok(admin.from('users').update({ is_active: true, role: 'MEMBER' }).eq('id', owner.user.id), 'demote local actor')
+  await setAccess(owner.user.id,true,'MEMBER')
   assert.deepEqual((await review(owner)).totals, { unpaid: 0, obligations: 0, expenses: 425 })
   await record(owner, 'invoices', issued.id, 403)
-  await ok(admin.from('users').update({ role: 'OWNER' }).eq('id', owner.user.id), 'restore local actor')
-  console.log('PASS: anonymous/expired/disabled sessions, cross-origin and forged ownership denied; role changes apply to existing tokens')
+  await setAccess(owner.user.id,true,'OWNER')
+  console.log('PASS: anonymous/expired/disabled sessions, cross-origin and forged ownership denied; role changes apply to existing sessions')
 
   const bulk = Array.from({ length: 205 }, (_, n) => ({ id: randomUUID(), ...scope(freelancer), client_id: freeInvoice.client_id,
     invoice_number: `PAGE-${n}`, total: 1, subtotal: 1, currency: 'USD', status: 'SENT', issue_date: today, due_date: shift(10) }))
-  await ok(admin.from('invoices').insert(bulk), 'seed pagination boundary')
+  await seed('invoices', bulk)
   const paged = await review(freelancer)
   assert.equal(paged.unpaid.length, 206); assert.equal(paged.totals.unpaid, 355)
   assert.equal(new Set(paged.unpaid.map(row => row.source.id)).size, 206)
   assert.equal((await request(owner, '/api/financial-review/agent', period, 404)).error, 'Agent preview is not enabled.')
   console.log('PASS: real PostgREST review pagination has no missing/duplicate balances; account-mode agent stays disabled')
 }
-main().catch(error => { console.error('FAIL:', error.name, error.message); process.exitCode = 1 })
-  .finally(() => { for (const client of clients) client.auth.stopAutoRefresh() })
+finish(main)

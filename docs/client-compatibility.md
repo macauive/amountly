@@ -1,5 +1,7 @@
 # Client compatibility before the workflow release
 
+This is a historical assessment of a separate iOS client. The current web app uses Render. Check native clients against the current authentication and API contracts before enabling them.
+
 Inspected September 26, 2026. This is a local source comparison, not a test of an installed or published iOS binary. The web baseline is `c9e04b8`. The sibling `amountly-ios` checkout is at `340cb5c`; its Xcode project declares version 1.0/build 1. It already has local changes in AppState, SupabaseClient, AuthService and LoginView; those were preserved. No iOS code was changed or connected to production. App Store/TestFlight versions, active installations and other deployed clients remain unknown.
 
 ## Security and financial integrity findings
@@ -34,4 +36,4 @@ Before production migration, establish whether this iOS build or any other direc
 
 ## Mobile acceptance checks for a follow-up implementation
 
-Run against local Supabase with synthetic accounts: owner/admin/member/contractor/freelancer/personal and a separate workspace. Cover draft create/edit/issue, partial and full receipts, correction, stale edits, response loss with the same UUID, time reservations/cancel/rebill, independent expense review, bill cancellation, profile/session expiry, archive preservation and invoice status filtering. Compare report totals with the web for multiple currencies, fiscal boundaries, legacy Paid invoices, reversals and more than 1,000 records. Confirm CSV formula safety and removal of receipt credentials. Do not use production data to populate a mobile simulator for these tests.
+Use a disposable Render test stack with synthetic accounts for each role, including owner/admin/member/contractor/freelancer/personal and a separate workspace. Cover draft create/edit/issue, partial and full receipts, correction, stale edits, response loss with the same UUID, time reservations/cancel/rebill, independent expense review, bill cancellation, profile/session expiry, archive preservation and invoice status filtering. Compare report totals with the web for multiple currencies, fiscal boundaries, legacy Paid invoices, reversals and more than 1,000 records. Confirm CSV formula safety and removal of receipt credentials. Do not use production data to populate a mobile simulator for these tests.

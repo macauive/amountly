@@ -1,11 +1,11 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
+import type { DataClient } from '@/lib/platform/data'
 import { z } from 'zod/v3'
 import { Capability } from '@/types/enums'
 import { hasCapability } from '@/lib/capabilities'
 import { actorSchema, snapshotSchema, periodSchema, ReviewError, addDays, type Actor, type Period, type Snapshot } from '@/lib/financial-review/contracts'
 import { calculateReview } from '@/lib/financial-review/calculate'
 
-export type ReviewClient = Pick<SupabaseClient, 'from' | 'rpc'> & {
+export type ReviewClient = Pick<DataClient, 'from' | 'rpc'> & {
   auth: { getUser: () => Promise<{ data: { user: { id: string } | null }; error: unknown }> }
 }
 
@@ -28,7 +28,7 @@ export async function loadReviewSnapshot(client: ReviewClient, actorInput: Actor
     p_start:period.start, p_end:period.end, p_currency:period.currency, p_domain:domain,
   })
   if (error) throw new ReviewError(503)
-  if (data?.limit === true) throw new ReviewError(413, 'Too many records for one review. No partial totals were returned.')
+  if (typeof data === 'object' && data && 'limit' in data && data.limit === true) throw new ReviewError(413, 'Too many records for one review. No partial totals were returned.')
   const result = z.object({actor:actorSchema,snapshot:snapshotSchema}).strict().parse(data)
   if (result.actor.id !== actor.id || result.actor.organization_id !== actor.organization_id ||
     result.actor.account_type !== actor.account_type || result.actor.role !== actor.role) throw new ReviewError(403)
@@ -90,7 +90,7 @@ export async function readSourceRecord(client: ReviewClient, input: unknown) {
     read = read.is('archived_at', null)
     if (!can(Capability.viewTeamExpenses)) read = read.eq('user_id', actor.id)
   } else if (query.kind === 'bills') read = read.eq('user_id', actor.id)
-  else if (actor.account_type === 'business') read = read.eq('organization_id', actor.organization_id)
+  else if (actor.account_type === 'business') read = read.eq('organization_id', z.string().uuid().parse(actor.organization_id))
   else read = read.eq('user_id', actor.id).is('organization_id', null)
   const result = await read.single()
   if (result.error || !result.data) throw new ReviewError(404, 'This record is unavailable or outside your access.')
@@ -99,7 +99,7 @@ export async function readSourceRecord(client: ReviewClient, input: unknown) {
     const ownerId = z.string().uuid().parse(raw.user_id)
     if (ownerId !== actor.id) {
       if (actor.account_type !== 'business' || !can(Capability.viewTeamExpenses)) throw new ReviewError(403)
-      const profile = await client.from('users').select('id,organization_id').eq('id', ownerId).eq('organization_id', actor.organization_id).single()
+      const profile = await client.from('users').select('id,organization_id').eq('id', ownerId).eq('organization_id', z.string().uuid().parse(actor.organization_id)).single()
       if (profile.error || profile.data?.id !== ownerId || profile.data?.organization_id !== actor.organization_id) throw new ReviewError(403)
     }
     raw.organization_id = actor.account_type === 'business' ? actor.organization_id : null

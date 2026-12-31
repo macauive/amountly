@@ -20,7 +20,7 @@ async function main() {
     config[key] = url.href
     credentials.push({ role, password })
   }
-  for (const name of ['BETTER_AUTH_SECRET','POSTGREST_JWT_SECRET','AMOUNTLY_APP_ORIGIN','NEXT_PUBLIC_BACKEND']) {
+  for (const name of ['BETTER_AUTH_SECRET','POSTGREST_JWT_SECRET','AMOUNTLY_APP_ORIGIN']) {
     if (!process.env[name] || /[\r\n]/.test(process.env[name])) throw new Error('Missing or invalid application configuration')
     config[name] = process.env[name]
   }

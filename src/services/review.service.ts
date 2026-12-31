@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 
 export interface RecordEvent {
   id: string; record_type: string; record_id: string; action: string
@@ -19,7 +19,7 @@ export function recordError(code?: string): RecordSaveError {
 }
 
 export async function reviewWorkRecord(kind: 'expenses' | 'time_entries', id: string, action: 'submit' | 'approve' | 'reject', updatedAt: string) {
-  const { error } = await getSupabaseClient().rpc('review_work_record', { p_kind: kind, p_id: id, p_action: action, p_expected_updated_at: updatedAt })
+  const { error } = await getBrowserClient().rpc('review_work_record', { p_kind: kind, p_id: id, p_action: action, p_expected_updated_at: updatedAt })
   if (error) throw recordError(error.code)
 }
 
@@ -28,7 +28,7 @@ export async function setExpenseReview(id: string, reviewed: boolean, expectedUp
     || typeof reviewed !== 'boolean' || typeof expectedUpdatedAt !== 'string' || expectedUpdatedAt.length > 64
     || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(expectedUpdatedAt)
     || !Number.isFinite(Date.parse(expectedUpdatedAt))) throw recordError('22023')
-  const { error } = await getSupabaseClient().rpc('set_expense_review', {
+  const { error } = await getBrowserClient().rpc('set_expense_review', {
     p_id: id, p_reviewed: reviewed, p_expected_updated_at: expectedUpdatedAt,
   })
   if (error) throw recordError(error.code)
@@ -37,7 +37,7 @@ export async function setExpenseReview(id: string, reviewed: boolean, expectedUp
 export async function getRecordHistory(kind: string, id: string): Promise<RecordEvent[]> {
   const rows: RecordEvent[] = []
   for (let offset = 0; ; offset += 200) {
-    const { data, error } = await getSupabaseClient().from('record_events').select('*').eq('record_type', kind).eq('record_id', id).order('created_at', { ascending: false }).order('id').range(offset, offset + 199)
+    const { data, error } = await getBrowserClient().from('record_events').select('*').eq('record_type', kind).eq('record_id', id).order('created_at', { ascending: false }).order('id').range(offset, offset + 199)
     if (error) throw new Error('Could not load record history.')
     rows.push(...(data ?? []) as RecordEvent[])
     if (!data || data.length < 200) return rows

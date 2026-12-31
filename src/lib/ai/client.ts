@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 
 type AiResponse<T> = {
   result: T
@@ -8,13 +8,12 @@ type AiResponse<T> = {
 }
 
 export async function runAiTask<T>(task: string, payload: unknown): Promise<T> {
-  const { data: { session }, error } = await getSupabaseClient().auth.getSession()
+  const { data: { session }, error } = await getBrowserClient().auth.getSession()
   if (error || !session?.user) throw new Error('Sign in to use AI')
   const response = await fetch('/api/ai', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(session.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
     },
     body: JSON.stringify({ task, payload }),
   })

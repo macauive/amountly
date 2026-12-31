@@ -33,7 +33,7 @@ CREATE TABLE organizations (
 );
 
 -- ============================================
--- USERS TABLE (Links to Supabase Auth)
+-- USERS TABLE (References the stable auth UUID)
 -- ============================================
 
 CREATE TABLE users (

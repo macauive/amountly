@@ -2,7 +2,6 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/contexts/AuthContext'
-import { usesRenderBackend } from '@/lib/platform/config'
 import { captureDraftHref, type CaptureDraft } from '@/lib/capture-drafts'
 import { discardCapture, getCaptureDrafts } from '@/services/capture-drafts.service'
 import { Button } from '@/components/ui/button'
@@ -16,12 +15,11 @@ function OwnerCaptures({onResume,refreshKey,compact}:{compact:boolean;onResume?:
   const [drafts,setDrafts]=useState<CaptureDraft[]>([]), [error,setError]=useState(''), [remove,setRemove]=useState<CaptureDraft|null>(null)
   const [busy,setBusy]=useState(false), [version,setVersion]=useState(0)
   useEffect(()=>{
-    if(!usesRenderBackend)return
     let active=true;setError('')
     void getCaptureDrafts().then(rows=>{if(active)setDrafts(rows)}).catch(()=>{if(active)setError('Kept captures are unavailable. Try again before starting another capture.')})
     return ()=>{active=false}
   },[refreshKey,version])
-  if(!usesRenderBackend || (!error && !drafts.length))return null
+  if((!error && !drafts.length))return null
   if (compact) return error ? <p role="alert" className="py-2 text-sm">{error}</p> :
     <div className="border-t py-3 text-sm">
       <p className="font-medium">Unfinished captures ({drafts.length})</p>

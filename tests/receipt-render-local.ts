@@ -69,7 +69,6 @@ async function main() {
   const adminUrl = localDatabase('RENDER_TEST_ADMIN_URL')
   localDatabase('AUTH_DATABASE_URL')
   localDatabase('DATA_DATABASE_URL')
-  assert.equal(process.env.NEXT_PUBLIC_BACKEND, 'render')
   assert.equal(process.env.NODE_ENV, 'development')
   assert.equal(process.env.AMOUNTLY_APP_ORIGIN, origin)
   assert.ok((process.env.BETTER_AUTH_SECRET?.length ?? 0) >= 32)

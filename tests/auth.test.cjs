@@ -19,14 +19,14 @@ function profileService(readResults, insertResult) {
       },
     }
   } }
-  const load = loadApp({ '@/lib/supabase': { getSupabaseClient: () => client } })
+  const load = loadApp({ '@/lib/platform/browser': { getBrowserClient: () => client } })
   return { ...load('src/services/profile.service.ts'), writes, reads }
 }
 
 test('profile creation ignores forged privileges and uses only authenticated identity', async () => {
-  const authUser = { id: 'synthetic-user', email: 'qa@example.invalid', user_metadata: {
+  const authUser = { id: 'synthetic-user', email: 'qa@example.invalid', name: 'x'.repeat(150), metadata: {
     id: 'foreign-user', email: 'foreign@example.invalid', role: 'OWNER',
-    organization_id: 'foreign-workspace', is_active: true, account_type: 'business', name: 'x'.repeat(150),
+    organization_id: 'foreign-workspace', is_active: true, account_type: 'business', name: 'Different',
   } }
   const service = profileService([{ data: null }], { data: { id: authUser.id } })
   await service.ensureOwnProfile(authUser, 'personal')
@@ -81,7 +81,7 @@ test('sign-out cancels a pending profile read and prevents restoring stale authe
     useRef: value=>({current:value}),
     useEffect: fn=>{effect=fn},
   }
-  const load = loadApp({react:hooks,'@/lib/supabase':{getSupabaseClient:()=>client}})
+  const load = loadApp({react:hooks,'@/lib/platform/browser':{getBrowserClient:()=>client}})
   load('src/contexts/AuthContext.tsx').AuthProvider({children:null})
   const cleanup = effect()
   await tick()
@@ -100,7 +100,7 @@ test('auth callbacks defer profile work and coalesce sign-in followed immediatel
   let reads = 0
   const client={auth:{getSession:()=>new Promise(()=>{}),onAuthStateChange:fn=>{callback=fn;return {data:{subscription:{unsubscribe(){}}}}}},from:()=>{reads++;throw Error('Unexpected read')}}
   const hooks={...React,useState:initial=>{state=initial;return [state,value=>{state=typeof value==='function'?value(state):value}]},useRef:value=>({current:value}),useEffect:fn=>{effect=fn}}
-  const load=loadApp({react:hooks,'@/lib/supabase':{getSupabaseClient:()=>client}})
+  const load=loadApp({react:hooks,'@/lib/platform/browser':{getBrowserClient:()=>client}})
   load('src/contexts/AuthContext.tsx').AuthProvider({children:null})
   const cleanup=effect()
   callback('SIGNED_IN',{user:{id:'synthetic'}})

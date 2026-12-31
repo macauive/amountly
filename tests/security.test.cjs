@@ -11,15 +11,7 @@ function harness(options = {}) {
   const calls = { provider: 0, quota: 0, auth: 0 }
   const cache = new Map()
   const syntheticUser = '00000000-0000-4000-8000-000000000001'
-  const supabase = {
-    auth: { getUser: async () => {
-      calls.auth++
-      return options.invalidToken ? { data: {}, error: new Error('private auth details') } : { data: { user: { id: syntheticUser } }, error: null }
-    } },
-    from: () => ({ select: () => ({ eq: (field, id) => {
-      assert.equal(field, 'id'); assert.equal(id, syntheticUser)
-      return { single: async () => ({ data: { is_active: options.active !== false }, error: null }) }
-    } }) }),
+  const db = {
     rpc: async name => {
       assert.equal(name, 'consume_ai_quota'); calls.quota++
       return { data: options.quota !== false, error: options.quotaError ? new Error('private database details') : null }
@@ -31,7 +23,23 @@ function harness(options = {}) {
     const module = { exports: {} }; cache.set(file, module)
     const localRequire = name => {
       if (name === '@/lib/ai/client' && options.captureClient) return { runAiTask: options.captureClient }
-      if (name === '@supabase/supabase-js') return { createClient: () => supabase }
+      if (name === '@/lib/platform/data') return { createDataClient: () => db }
+      if (name === '@/lib/platform/auth') return {
+        getAuth: () => ({ api: { getSession: async ({ headers, query }) => {
+          calls.auth++
+          assert.equal(query.disableCookieCache,true)
+          if (options.invalidToken || !headers.get('cookie')) return null
+          return {user:{id:syntheticUser,email:'qa@example.invalid',emailVerified:true}}
+        } } }),
+        authPool: () => ({ query: async (_sql, args) => {
+          assert.equal(args[0], syntheticUser)
+          return {rows:[{is_active:options.active !== false}]}
+        } }),
+      }
+      if (name === 'jose') return { SignJWT: class {
+        setProtectedHeader(){return this} setSubject(){return this} setIssuedAt(){return this}
+        setExpirationTime(){return this} async sign(){return 'synthetic'}
+      } }
       if (name === 'next/server') return { NextResponse: { json: (value, init) => Response.json(value, init) } }
       if (name.startsWith('@/')) return load(`src/${name.slice(2)}.ts`)
       return require(name)
@@ -40,10 +48,10 @@ function harness(options = {}) {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText, {
       module, exports: module.exports, require: localRequire, console, Request, Response,
-      TextDecoder, Uint8Array, URL, AbortSignal,
+      TextEncoder, TextDecoder, Uint8Array, URL, AbortSignal,
       process: { env: {
-        NEXT_PUBLIC_SUPABASE_URL: 'https://auth.example.invalid',
-        NEXT_PUBLIC_SUPABASE_ANON_KEY: 'synthetic-public-test-key',
+        AMOUNTLY_APP_ORIGIN: 'https://example.invalid',
+        POSTGREST_JWT_SECRET: require('node:crypto').randomBytes(32).toString('hex'),
         OPENAI_API_KEY: options.noProvider ? undefined : 'synthetic-local-test-key',
         NODE_ENV: options.nodeEnv ?? 'production',
         ...(options.appOrigin !== undefined ? { AMOUNTLY_APP_ORIGIN: options.appOrigin } : {}),
@@ -70,14 +78,14 @@ function harness(options = {}) {
 function request(body = { task: 'invoice_line', payload: 'One example at 5' }, headers = {}) {
   return new Request('https://example.invalid/api/ai', {
     method: 'POST', headers: {
-      'content-type': 'application/json', authorization: 'Bearer synthetic_test_token_000000000000', ...headers,
+      'content-type': 'application/json', cookie: 'session=synthetic', origin: 'https://example.invalid', ...headers,
     }, body: typeof body === 'string' ? body : JSON.stringify(body),
   })
 }
 
 test('AI denies anonymous, invalid, cross-origin and inactive callers before paid work', async () => {
   for (const [options, headers, expected] of [
-    [{}, { authorization: '' }, 401],
+    [{}, { cookie: '', authorization: 'Bearer ignored' }, 401],
     [{ invalidToken: true }, {}, 401],
     [{}, { origin: 'https://other.example.invalid' }, 403],
     [{ active: false }, {}, 403],
@@ -90,20 +98,20 @@ test('AI denies anonymous, invalid, cross-origin and inactive callers before pai
   }
 })
 
-test('AI loopback origin compatibility is development-only, same-port, and ignores spoofed hosts', async () => {
+test('AI trusts only the exact configured origin including loopback host and port', async () => {
   for (const [nodeEnv, url, origin, expected] of [
     ['development', 'http://localhost:4174/api/ai', 'http://127.0.0.1:4174', 401],
-    ['development', 'http://localhost:4174/api/ai', 'http://[::1]:4174', 401],
+    ['development', 'http://localhost:4174/api/ai', 'http://[::1]:4174', 403],
     ['production', 'http://localhost:4174/api/ai', 'http://127.0.0.1:4174', 403],
     ['development', 'http://localhost:4174/api/ai', 'http://127.0.0.1:9999', 403],
     ['development', 'http://localhost:4174/api/ai', 'https://127.0.0.1:4174', 403],
     ['development', 'http://localhost:4174/api/ai', 'http://evil.invalid:4174', 403],
-    ['development', 'https://example.invalid/api/ai', 'http://127.0.0.1:4174', 403],
+    ['development', 'https://example.invalid/api/ai', 'http://localhost:4174', 403],
     ['development', 'http://localhost:4174/api/ai', 'http://127.0.0.1:4174/path', 403],
     ['development', 'http://localhost:4174/api/ai', 'null', 403],
     ['production', 'https://example.invalid/api/ai', 'https://example.invalid', 401],
   ]) {
-    const h = harness({ nodeEnv, invalidToken: true })
+    const h = harness({ nodeEnv, invalidToken: true, appOrigin: nodeEnv === 'development' ? 'http://127.0.0.1:4174' : 'https://example.invalid' })
     const response = await h.load('src/app/api/ai/route.ts').POST(new Request(url, {
       method: 'POST', headers: { origin, authorization: 'Bearer synthetic_test_token_000000000000',
         host: origin, 'x-forwarded-host': origin, 'content-type': 'application/json' }, body: '{}',
@@ -122,7 +130,7 @@ test('self-hosted AI trusts the configured HTTPS origin, never proxy headers or 
     ['https://app.example.invalid/path', 403],
     ['https://app.example.invalid.evil.invalid', 403],
     ['null', 403],
-    [undefined, 401], // Native clients authenticate without a browser Origin.
+    [undefined, 403], // Cookie mutations always require the configured origin.
   ]) {
     const h = harness({ appOrigin: 'https://app.example.invalid', invalidToken: true })
     const response = await h.load('src/app/api/ai/route.ts').POST(new Request('http://0.0.0.0:10000/api/ai', {

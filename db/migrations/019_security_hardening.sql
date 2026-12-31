@@ -389,33 +389,3 @@ revoke all on function public.get_dashboard_metrics(uuid) from public, anon;
 revoke all on function public.get_business_metrics(uuid) from public, anon;
 grant execute on function public.get_dashboard_metrics(uuid) to authenticated;
 grant execute on function public.get_business_metrics(uuid) to authenticated;
-
--- Private receipts bucket and object policies. Receipt object names are
--- expected to start with the authenticated user's UUID.
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values (
-  'receipts',
-  'receipts',
-  false,
-  10485760,
-  array['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
-)
-on conflict (id) do update
-set public = false,
-    file_size_limit = excluded.file_size_limit,
-    allowed_mime_types = excluded.allowed_mime_types;
-
-drop policy if exists "Users manage own receipt files" on storage.objects;
-
-create policy "Users manage own receipt files"
-  on storage.objects
-  for all
-  to authenticated
-  using (
-    bucket_id = 'receipts'
-    and (storage.foldername(name))[1] = auth.uid()::text
-  )
-  with check (
-    bucket_id = 'receipts'
-    and (storage.foldername(name))[1] = auth.uid()::text
-  );

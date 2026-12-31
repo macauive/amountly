@@ -53,7 +53,7 @@ test('failed logout stays locked while the session is live or cannot be checked'
       return [values[slot],value=>{values[slot]=typeof value==='function'?value(values[slot]):value}]
     },useEffect(){},useRef:current=>({current})}
     const auth={signOut:async()=>{if(!check)throw Error('offline');return {error:true}},getSession:async()=>check}
-    const {AuthProvider}=load({react:hooks,'@/lib/supabase':{getSupabaseClient:()=>({auth})}})('src/contexts/AuthContext.tsx')
+    const {AuthProvider}=load({react:hooks,'@/lib/platform/browser':{getBrowserClient:()=>({auth})}})('src/contexts/AuthContext.tsx')
     const render=()=>{index=0;return AuthProvider({children:'private'})}
     await render().props.value.logout()
     const view=render()

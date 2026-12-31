@@ -7,7 +7,6 @@ const route = 'src/pages/api/reports/accountant.ts'
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const ownerId = uuid(1)
 const appOrigin = 'https://amountly.example.invalid'
-const storageOrigin = 'https://synthetic-project.supabase.invalid'
 const query = { year: '2026', month: '4', currency: 'USD', basis: 'cash', start: '2026-10-01', end: '2026-10-31' }
 const profile = { account_type: 'freelancer', role: 'MEMBER', is_active: true, organization_id: null }
 const identity = { id: ownerId, email: 'synthetic-owner@example.invalid' }
@@ -21,10 +20,6 @@ function harness(options = {}) {
   const calls = { clients: 0, sessions: 0, activeReads: 0, auth: 0, profiles: [], reports: [], readers: [], builds: [] }
   const at = (values, index, fallback) => values ? values[Math.min(index, values.length - 1)] : fallback
   const client = {
-    auth: { getUser: async () => {
-      const value = at(options.auth, calls.auth++, { data: { user: identity }, error: null })
-      return value
-    } },
     from: table => {
       assert.equal(table, 'users', 'The route must not mutate financial records or storage')
       const call = { table, fields: null, filters: [] }
@@ -43,16 +38,6 @@ function harness(options = {}) {
   const packet = loadApp()('src/lib/accountant-packet.ts')
   class ReportLimitError extends Error {}
   const overrides = {
-    '@supabase/ssr': {
-      createServerClient: (url, key, config) => {
-        calls.clients++
-        assert.equal(url, storageOrigin)
-        assert.equal(key, 'synthetic-public-key')
-        assert.equal(config.cookies.getAll()[0].name, 'synthetic-cookie')
-        return client
-      },
-      serializeCookieHeader: () => 'synthetic-cookie=value',
-    },
     '@/lib/platform/auth': {
       getAuth: () => ({ api: { getSession: async ({ query }) => {
         assert.equal(query.disableCookieCache, true, 'Revoked sessions must bypass the cookie cache')
@@ -68,17 +53,10 @@ function harness(options = {}) {
       } }),
     },
     '@/lib/platform/config': { appOrigin: () => appOrigin, requiredSecret: () => 'synthetic-signing-material-only-0000000000' },
-    '@supabase/postgrest-js': { PostgrestClient: class {
-      constructor(url, config) {
-        assert.equal(url, 'http://127.0.0.1:3001')
-        assert.equal(config.headers.Authorization, 'Bearer synthetic-scoped-token')
-        calls.clients++
-        return client
-      }
-    } },
+    '@/lib/platform/data': { createDataClient: () => { calls.clients++; return {...client} } },
     jose: { SignJWT: class {
       setProtectedHeader() { return this }
-      setSubject(id) { assert.equal(id, ownerId); return this }
+      setSubject(id) { assert.ok(id===ownerId || id===options.alternateId); return this }
       setIssuedAt() { return this }
       setExpirationTime() { return this }
       async sign() { return 'synthetic-scoped-token' }
@@ -86,15 +64,14 @@ function harness(options = {}) {
     '@/lib/workspace-report': {
       ReportLimitError,
       loadWorkspaceReport: async (db, filters, scope) => {
-        assert.equal(db, client)
+        assert.equal(db.from, client.from)
         calls.reports.push({ filters, scope })
         if (options.reportFailure) throw options.reportFailure === 'limit' ? new ReportLimitError(privateDetail) : new Error(privateDetail)
         return { rows: [], expenses: [], period: scope.period }
       },
     },
     '@/lib/receipt-export': {
-      withReceiptReader: async (actor, db, deadline, operation) => {
-        assert.equal(db, client)
+      withReceiptReader: async (actor, deadline, operation) => {
         assert.ok(actor.id === ownerId || actor.id === options.alternateId)
         assert.equal(actor.email, identity.email)
         assert.ok(Number.isFinite(deadline))
@@ -113,8 +90,7 @@ function harness(options = {}) {
       },
     },
   }
-  const load = loadApp(overrides, { NEXT_PUBLIC_BACKEND: options.backend ?? 'supabase',
-    NEXT_PUBLIC_SUPABASE_URL: storageOrigin, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'synthetic-public-key' })
+  const load = loadApp(overrides)
   const handler = load(route).default
   async function request(patch = {}, responseOptions = {}) {
     const response = Object.assign(new EventEmitter(), { headers: {}, headersSent: false, writableFinished: false, destroyed: false, jsonCalls: 0,
@@ -141,7 +117,7 @@ function harness(options = {}) {
       assert.equal(response.headers['Content-Type'], undefined, 'Failures never advertise a ZIP')
       assert.ok(!Buffer.isBuffer(response.body))
       const text = JSON.stringify(response.body)
-      for (const hidden of [privateDetail, ownerId, identity.email, storageOrigin, 'synthetic-scoped-token']) assert.ok(!text.includes(hidden))
+      for (const hidden of [privateDetail, ownerId, identity.email, 'synthetic-scoped-token']) assert.ok(!text.includes(hidden))
     }
     return response
   }
@@ -163,8 +139,8 @@ test('accountant route rejects methods and untrusted query fields before creatin
 })
 
 test('accountant route enforces origin checks while permitting a same-site cookie GET without an Origin header', async () => {
-  for (const backend of ['supabase', 'render']) {
-    const h = harness({ backend })
+  {
+    const h = harness({})
     for (const headers of [{ origin: 'https://foreign.example.invalid' }, { 'sec-fetch-site': 'cross-site' },
       { origin: 'https://foreign.example.invalid', 'x-forwarded-host': 'amountly.example.invalid' }]) {
       assert.equal((await h.request({ headers })).code, 403)
@@ -176,14 +152,14 @@ test('accountant route enforces origin checks while permitting a same-site cooki
 })
 
 test('accountant route denies anonymous, inactive and non-standalone freelancer accounts before report or receipt reads', async () => {
-  const anonymous = harness({ auth: [{ data: { user: null }, error: { message: privateDetail } }] })
+  const anonymous = harness({ sessions: [null] })
   assert.equal((await anonymous.request()).code, 401)
   assert.equal(anonymous.calls.profiles.length, 0)
   for (const bad of [null, { ...profile, account_type: 'personal' }, { ...profile, account_type: 'business', role: 'OWNER' },
     { ...profile, is_active: false }, { ...profile, organization_id: uuid(3) }, { ...profile, role: 'UNKNOWN' },
     { account_type: 'freelancer', role: 'MEMBER', is_active: true }]) {
-    for (const backend of ['supabase', 'render']) {
-      const h = harness({ backend, profiles: [{ data: bad, error: null }] })
+    {
+      const h = harness({ profiles: [{ data: bad, error: null }] })
       assert.equal((await h.request()).code, 403)
       assert.equal(h.calls.reports.length, 0)
       assert.equal(h.calls.readers.length, 0)
@@ -191,7 +167,7 @@ test('accountant route denies anonymous, inactive and non-standalone freelancer 
     }
   }
   for (const user of [null, { ...identity, emailVerified: false }, { ...identity, emailVerified: true, disabled: true }]) {
-    const h = harness({ backend: 'render', sessions: [user ? { user } : null] })
+    const h = harness({ sessions: [user ? { user } : null] })
     assert.equal((await h.request()).code, 401)
     assert.equal(h.calls.clients, 0)
     assert.equal(h.calls.reports.length, 0)
@@ -199,8 +175,8 @@ test('accountant route denies anonymous, inactive and non-standalone freelancer 
 })
 
 test('accountant route binds the report and original reader to the authenticated owner and selected subperiod', async () => {
-  for (const backend of ['supabase', 'render']) {
-    const h = harness({ backend })
+  {
+    const h = harness({})
     const response = await h.request()
     assert.equal(response.code, 200)
     assert.equal(response.headers['Content-Type'], 'application/zip')
@@ -216,30 +192,23 @@ test('accountant route binds the report and original reader to the authenticated
     assert.equal(h.calls.builds[0].report.ownerId, ownerId)
     assert.equal(h.calls.builds[0].report.currency, query.currency)
     assert.equal(h.calls.builds[0].report.basis, query.basis)
-    assert.equal(h.calls.builds[0].config.storageOrigin, storageOrigin)
     assert.equal(h.calls.profiles.length, 2, 'The current profile is checked again after building the ZIP')
-    if (backend === 'render') assert.equal(h.calls.sessions, 2, 'The Render session is refreshed before disclosure')
-    else assert.equal(h.calls.auth, 2)
+    assert.equal(h.calls.sessions, 2, 'The Render session is refreshed before disclosure')
   }
 })
 
 test('session revocation or account changes during export prevent archive disclosure', async () => {
-  for (const final of [{ data: { user: null }, error: null }, { data: { user: { id: uuid(2) } }, error: null }]) {
-    const h = harness({ auth: [{ data: { user: identity }, error: null }, final] })
-    assert.equal((await h.request()).code, 401)
-    assert.equal(h.calls.builds.length, 1)
-  }
   for (const final of [null, { user: { ...identity, id: uuid(2), emailVerified: true } },
     { user: { ...identity, emailVerified: true, disabled: true } }]) {
-    const h = harness({ backend: 'render', sessions: [{ user: { ...identity, emailVerified: true } }, final] })
+    const h = harness({ sessions: [{ user: { ...identity, emailVerified: true } }, final] })
     assert.equal((await h.request()).code, 401)
     assert.equal(h.calls.builds.length, 1)
   }
-  const disabled = harness({ backend: 'render', active: [true, false] })
+  const disabled = harness({ active: [true, false] })
   assert.equal((await disabled.request()).code, 403)
-  for (const backend of ['supabase', 'render']) {
+  {
     for (const changed of [{ ...profile, is_active: false }, { ...profile, organization_id: uuid(3) }, { ...profile, account_type: 'business' }]) {
-      const h = harness({ backend, profiles: [{ data: profile, error: null }, { data: changed, error: null }] })
+      const h = harness({ profiles: [{ data: profile, error: null }, { data: changed, error: null }] })
       assert.equal((await h.request()).code, 403)
       assert.equal(h.calls.builds.length, 1)
     }
@@ -284,11 +253,11 @@ test('a pending packet blocks a second build and releases its process slot on bo
 
 test('a pending packet leaves capacity for a different authenticated user', async () => {
   const second = { ...identity, id: uuid(2) }
-  const authenticated = user => ({ data: { user }, error: null })
+  const authenticated = user => ({ user: { ...user, emailVerified: true } })
   let enter, release
   const entered = new Promise(resolve => { enter = resolve })
   const gate = new Promise(resolve => { release = resolve })
-  const h = harness({ alternateId: second.id, auth: [
+  const h = harness({ alternateId: second.id, sessions: [
     authenticated(identity), authenticated(second), authenticated(second), authenticated(identity),
   ], build: async report => {
     if (report.ownerId === ownerId) { enter(); await gate }

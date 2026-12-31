@@ -25,7 +25,7 @@ const email = 'local-dcr-' + randomUUID() + '@example.invalid'
 const data = join(scratch, 'postgres'), passwordFile = join(scratch, 'postgres-password')
 const dbUrl = new URL('postgresql://127.0.0.1:54399/postgres')
 dbUrl.username = userInfo().username; dbUrl.password = dbPassword
-const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'development', NEXT_PUBLIC_BACKEND: 'render',
+const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'development',
   AMOUNTLY_CHATGPT: 'enabled', AMOUNTLY_CHATGPT_DCR: 'enabled',
   AMOUNTLY_APP_ORIGIN: base,
   AUTH_DATABASE_URL: dbUrl.href, BETTER_AUTH_SECRET: secret(), POSTGREST_JWT_SECRET: secret(),
@@ -33,8 +33,8 @@ const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'development', NEXT_P
 // Explicitly clear any inherited deployment/email secrets. This test uses only
 // freshly generated loopback credentials and cannot send signup or reset mail.
 for (const key of ['RESEND_API_KEY', 'RESEND_FROM', 'AMOUNTLY_MIGRATION_DATABASE_URL', 'DATABASE_URL',
-  'DATA_DATABASE_URL', 'OPENAI_API_KEY', 'SUPABASE_SERVICE_ROLE_KEY']) delete env[key]
-Object.assign(process.env, { NODE_ENV: env.NODE_ENV, NEXT_PUBLIC_BACKEND: env.NEXT_PUBLIC_BACKEND,
+  'DATA_DATABASE_URL', 'OPENAI_API_KEY']) delete env[key]
+Object.assign(process.env, { NODE_ENV: env.NODE_ENV,
   AMOUNTLY_CHATGPT: env.AMOUNTLY_CHATGPT, AMOUNTLY_CHATGPT_DCR: env.AMOUNTLY_CHATGPT_DCR,
   AMOUNTLY_APP_ORIGIN: base })
 let pgStarted = false, web: ReturnType<typeof spawn> | undefined, pool: Pool | undefined

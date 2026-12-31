@@ -7,7 +7,8 @@ import { unzipSync, strFromU8 } from 'fflate'
 // This mutating rehearsal refuses every deployed database and app destination.
 const url = new URL(process.env.RENDER_TEST_ADMIN_URL ?? '')
 assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,'54399');assert.equal(url.pathname,'/render_rehearsal')
-const base = 'http://127.0.0.1:4193'
+const base = process.env.RENDER_TEST_CONTAINER === 'true' ? 'http://127.0.0.1:4192' : 'http://127.0.0.1:4193'
+const origin = process.env.RENDER_TEST_CONTAINER === 'true' ? 'https://amountly.local.invalid' : base
 const database = new Pool({connectionString:url.href,max:1})
 const users = [randomUUID(),randomUUID()]
 const emails = users.map(id=>`packet-${id}@example.invalid`)
@@ -20,7 +21,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 let cookie = ''
 const packetQuery = new URLSearchParams({year:'2026',month:'1',start:'2026-01-01',end:'2026-03-31',currency:'USD',basis:'cash'})
 async function api(path:string,method='GET',body?:unknown,extra:Record<string,string>={}) {
-  return fetch(base+path,{method,headers:{Origin:base,Cookie:cookie,...(body?{'Content-Type':'application/json'}:{}),...extra},body:body?JSON.stringify(body):undefined,redirect:'manual'})
+  return fetch(base+path,{method,headers:{Origin:origin,Cookie:cookie,...(body?{'Content-Type':'application/json'}:{}),...extra},body:body?JSON.stringify(body):undefined,redirect:'manual'})
 }
 async function saved(id:string) {
   const response = await api(`/api/data/expenses?id=eq.${id}&select=id,status,reviewed_at,updated_at,amount`)

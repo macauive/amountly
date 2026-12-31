@@ -13,7 +13,7 @@ function fixture({broadcast=true}={}) {
   const module={exports:{}}
   const source=ts.transpileModule(fs.readFileSync('src/lib/platform/browser.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
   const response=user=>Response.json(user?{user:{id:user,email:'synthetic@example.invalid',createdAt:'2026-10-12',emailVerified:true}}:null)
-  vm.runInNewContext(source,{module,exports:module.exports,require:name=>{assert.equal(name,'@supabase/postgrest-js');return {PostgrestClient:class{}}},URL,window,BroadcastChannel:broadcast?Channel:undefined,
+  vm.runInNewContext(source,{module,exports:module.exports,require:name=>{assert.equal(name,'@/lib/platform/data');return {createDataClient:()=>({})}},URL,window,BroadcastChannel:broadcast?Channel:undefined,
    fetch:async(path)=>{
     if(path==='/api/auth/get-session'){if(state.pending.length)return state.pending.shift();return response(state.user)}
     if(path==='/api/auth/sign-out'){state.user=null;return Response.json({success:true})}

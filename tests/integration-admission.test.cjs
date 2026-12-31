@@ -5,7 +5,7 @@ const origin = 'https://app.example.invalid', client = 'amt_dcr_' + 'a'.repeat(4
 const owner = '00000000-0000-4000-8000-000000000001', other = '00000000-0000-4000-8000-000000000002'
 const sid = '00000000-0000-4000-8000-000000000003'
 class BoundaryError extends Error { constructor(status, message) { super(message); this.status = status } }
-const env = { AMOUNTLY_APP_ORIGIN: origin, NEXT_PUBLIC_BACKEND: 'render', AMOUNTLY_CHATGPT: 'enabled', AMOUNTLY_CHATGPT_DCR: 'enabled', NODE_ENV: 'production' }
+const env = { AMOUNTLY_APP_ORIGIN: origin, AMOUNTLY_CHATGPT: 'enabled', AMOUNTLY_CHATGPT_DCR: 'enabled', NODE_ENV: 'production' }
 
 test('anonymous hash quotas and cache churn cannot spend an unrelated credential budget', async () => {
   const { createAdmissionLimiter } = loadApp()('src/lib/chatgpt/admission.ts')

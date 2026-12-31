@@ -37,7 +37,7 @@ module.exports = function authRouteFixture(options = {}) {
       }, close() {} }
     } },
     ...options.overrides,
-  }, { NEXT_PUBLIC_BACKEND: 'render', AMOUNTLY_APP_ORIGIN: origin,
+  }, { AMOUNTLY_APP_ORIGIN: origin,
     NODE_ENV: origin.startsWith('https:') ? 'production' : 'development',
     AUTH_DATABASE_URL: 'postgresql://127.0.0.1/synthetic-auth', BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
     RESEND_FROM: 'sender@example.invalid', RESEND_API_KEY: 'synthetic-api-key' })

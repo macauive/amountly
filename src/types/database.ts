@@ -1,5 +1,4 @@
-// Database types for Supabase
-// This is a simplified version - in production, generate this from Supabase CLI
+// PostgreSQL application tables
 
 export type Json =
   | string

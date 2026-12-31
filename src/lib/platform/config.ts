@@ -1,6 +1,3 @@
-// The legacy deployment stays usable until the verified Render cutover.
-export const usesRenderBackend = process.env.NEXT_PUBLIC_BACKEND === 'render'
-
 export function requiredSecret(name: string): string {
   const value = process.env[name]
   if (!value) throw new Error('Server configuration is incomplete')

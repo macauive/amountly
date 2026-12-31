@@ -1,4 +1,4 @@
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import { mapInvoice, serializeInvoiceStatus } from '@/lib/invoice-records'
 import type { Invoice, CreateInvoiceInput, CreateInvoiceLineItemInput, InvoicePayment } from '@/types/models'
 import { recordError, RecordSaveError } from '@/services/review.service'
@@ -11,8 +11,8 @@ export interface InvoiceFilters {
 }
 
 export async function getInvoices(filters?: InvoiceFilters): Promise<Invoice[]> {
-  const supabase = getSupabaseClient()
-  let query = supabase.from('invoices')
+  const db = getBrowserClient()
+  let query = db.from('invoices')
     .select('*, client:clients(*), project:projects(*), time_links:invoice_time_links(time_entry_id,released_at)')
     .order('created_at', { ascending: false }).order('id')
 
@@ -48,8 +48,8 @@ export async function getInvoices(filters?: InvoiceFilters): Promise<Invoice[]> 
 }
 
 export async function getInvoice(id: string): Promise<Invoice | null> {
-  const supabase = getSupabaseClient()
-  const { data, error } = await supabase
+  const db = getBrowserClient()
+  const { data, error } = await db
     .from('invoices')
     .select('*, client:clients(*), project:projects(*), line_items:invoice_line_items(*), events:invoice_events(*), legacy_reviews:legacy_payment_reviews(id,action,evidence,original_paid_at,original_total,original_currency,created_at), time_links:invoice_time_links(time_entry_id,released_at)')
     .eq('id', id)
@@ -64,7 +64,7 @@ export type LegacyPaymentReviewInput = { action: 'reopen'; evidence: string } | 
 }
 
 export async function reviewLegacyPayment(invoice: Pick<Invoice, 'id' | 'updated_at'>, input: LegacyPaymentReviewInput, requestId: string): Promise<void> {
-  const { error } = await getSupabaseClient().rpc('review_legacy_payment', {
+  const { error } = await getBrowserClient().rpc('review_legacy_payment', {
     p_id: requestId, p_invoice_id: invoice.id, p_expected_updated_at: invoice.updated_at, p_data: input,
   })
   if (error) throw recordError(error.code)
@@ -77,7 +77,7 @@ export async function getLegacyPaidInvoices(): Promise<Invoice[]> {
 
 async function getAllPayments(invoiceId: string | string[]): Promise<InvoicePayment[]> {
   const rows: InvoicePayment[] = []
-  let query = getSupabaseClient().from('invoice_payments').select('id,invoice_id,amount,paid_on,method,reference,created_at,reversal:invoice_payment_reversals(id,reason,created_at)').order('id')
+  let query = getBrowserClient().from('invoice_payments').select('id,invoice_id,amount,paid_on,method,reference,created_at,reversal:invoice_payment_reversals(id,reason,created_at)').order('id')
   query = Array.isArray(invoiceId) ? query.in('invoice_id', invoiceId) : query.eq('invoice_id', invoiceId)
   for (let offset = 0; ; offset += 200) {
     const { data, error } = await query.range(offset, offset + 199)
@@ -107,7 +107,7 @@ function workflowError(code?: string): Error & { code?: string } {
 
 type LineInput = Omit<CreateInvoiceLineItemInput, 'invoice_id'>
 export async function saveInvoiceDraft(id: string, input: CreateInvoiceInput, lines: LineInput[], expectedUpdatedAt?: string): Promise<string> {
-  const { data, error } = await getSupabaseClient().rpc('save_invoice', {
+  const { data, error } = await getBrowserClient().rpc('save_invoice', {
     p_id: id,
     p_expected_updated_at: expectedUpdatedAt ?? null,
     p_data: {
@@ -132,20 +132,20 @@ export async function createInvoice(input: CreateInvoiceInput, lines: LineInput[
 export async function invoiceAction(invoice: Invoice, action: 'issue' | 'delete' | 'cancel', sender?: {name:string;email:string}): Promise<void> {
   if (action === 'issue') {
     if (!sender?.name.trim()) throw new Error('Enter a billing name.')
-    const {error} = await getSupabaseClient().rpc('issue_with_sender', {
+    const {error} = await getBrowserClient().rpc('issue_with_sender', {
       p_id:invoice.id, p_expected_updated_at:invoice.updated_at, p_name:sender.name.trim(), p_email:sender.email.trim() || null
     })
     if (error) throw workflowError(error.code)
     return
   }
-  const { error } = await getSupabaseClient().rpc('invoice_action', {
+  const { error } = await getBrowserClient().rpc('invoice_action', {
     p_id: invoice.id, p_action: action, p_expected_updated_at: invoice.updated_at,
   })
   if (error) throw workflowError(error.code)
 }
 
 export async function recordInvoicePayment(invoiceId: string, payment: Omit<InvoicePayment, 'invoice_id' | 'created_at'>): Promise<void> {
-  const { error } = await getSupabaseClient().rpc('record_invoice_payment', {
+  const { error } = await getBrowserClient().rpc('record_invoice_payment', {
     p_id: payment.id, p_invoice_id: invoiceId, p_amount: payment.amount,
     p_paid_on: payment.paid_on, p_method: payment.method, p_reference: payment.reference,
   })
@@ -153,14 +153,14 @@ export async function recordInvoicePayment(invoiceId: string, payment: Omit<Invo
 }
 
 export async function reverseInvoicePayment(id: string, paymentId: string, reason: string): Promise<void> {
-  const { error } = await getSupabaseClient().rpc('reverse_invoice_payment', { p_id: id, p_payment_id: paymentId, p_reason: reason })
+  const { error } = await getBrowserClient().rpc('reverse_invoice_payment', { p_id: id, p_payment_id: paymentId, p_reason: reason })
   if (error) throw workflowError(error.code)
 }
 
 export async function createInvoiceFromTime(id: string, entryIds: string[], data: {
   project_id: string; client_id: string; issue_date: string; due_date: string; currency: string; tax_rate: number
 }): Promise<string> {
-  const { data: saved, error } = await getSupabaseClient().rpc('create_invoice_from_time', { p_id: id, p_entry_ids: entryIds, p_data: data })
+  const { data: saved, error } = await getBrowserClient().rpc('create_invoice_from_time', { p_id: id, p_entry_ids: entryIds, p_data: data })
   if (error) throw workflowError(error.code)
   return String(saved)
 }

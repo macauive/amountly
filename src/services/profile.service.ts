@@ -1,19 +1,19 @@
-import type { User as AuthUser } from '@supabase/supabase-js'
-import { getSupabaseClient } from '@/lib/supabase'
+import type { AuthUser } from '@/lib/platform/browser'
+import { getBrowserClient } from '@/lib/platform/browser'
 import type { User } from '@/types/models'
 import { AccountType } from '@/types/enums'
 
-// Called after authentication. RLS validates identity/email. Metadata is used
+// Called after authentication. RLS validates identity/email. The verified session name is used
 // only for a display name, never for role, membership or active status.
 export async function ensureOwnProfile(authUser: AuthUser, accountType: AccountType): Promise<User> {
   if (![AccountType.personal, AccountType.freelancer, AccountType.business].includes(accountType)) throw new Error('Choose a valid account type.')
-  const supabase = getSupabaseClient()
-  const read = () => supabase.from('users').select('*').eq('id', authUser.id).maybeSingle()
+  const db = getBrowserClient()
+  const read = () => db.from('users').select('*').eq('id', authUser.id).maybeSingle()
   const existing = await read()
   if (existing.error) throw new Error('Could not load your profile. Please try again.')
   if (existing.data) return existing.data as User
-  const name = typeof authUser.user_metadata?.name === 'string' ? authUser.user_metadata.name.trim().slice(0, 120) : ''
-  const created = await supabase.from('users').insert({
+  const name = typeof authUser.name === 'string' ? authUser.name.trim().slice(0, 120) : ''
+  const created = await db.from('users').insert({
     id: authUser.id, email: authUser.email, name: name || 'New user',
     role: 'MEMBER', account_type: accountType, organization_id: null,
   }).select('*').single()

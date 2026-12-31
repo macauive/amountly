@@ -1,32 +1,16 @@
-// Integration checks against ONLY the Supabase CLI's local Amountly stack.
-// Synthetic accounts/records are retained locally for inspection. Never loads .env.
+// Real Better Auth, PostgreSQL, PostgREST and HTTP against the local Render image.
 const assert = require('node:assert/strict')
-const { randomUUID, randomBytes, createHmac } = require('node:crypto')
-const { createClient } = require('@supabase/supabase-js')
+const { randomUUID, randomBytes } = require('node:crypto')
 const loadApp = require('./load-app.cjs')
-const { createServerClient } = require('@supabase/ssr')
-const appOrigin = process.env.AMOUNTLY_TEST_APP_ORIGIN || 'http://localhost:4174'
-if (!['http://127.0.0.1:4174','http://localhost:4174'].includes(appOrigin)) throw Error('Refusing non-local app')
-async function cookieHeader(actor) {
-  const jar = new Map()
-  const client = createServerClient(s.API_URL,s.ANON_KEY,{ cookies: { getAll:()=>[...jar].map(([name,value])=>({name,value})),setAll:values=>values.forEach(({name,value})=>jar.set(name,value)) } })
-  const { data: { session } } = await actor.client.auth.getSession()
-  await ok(client.auth.setSession(session),'prepare server cookie session')
-  return [...jar].map(([name,value])=>`${name}=${value}`).join('; ')
-}
-const s = require('./local-supabase.cjs')()
-const options = { auth: { persistSession: false, autoRefreshToken: false } }
-const admin = createClient(s.API_URL, s.SERVICE_ROLE_KEY, options)
-const clients = []
+const { appOrigin, origin, createUser, login, seed, setAccess, expire, forSession, finish } = require('./local-render.cjs')
 const ok = async (promise, label) => { const result = await promise; assert.ok(!result.error, `${label}: ${result.error?.code || 'failed'}`); return result.data }
 const denied = async (promise, label) => { const result = await promise; assert.ok(result.error, label) }
-const services = client => loadApp({ '@/lib/supabase': { getSupabaseClient: () => client } }, { NEXT_PUBLIC_SUPABASE_URL: s.API_URL })
+const services = client => loadApp({ '@/lib/platform/browser': { getBrowserClient: () => client } }, {}, client.api)
 async function account(type) {
   const email = `release-${randomUUID()}@example.invalid`
   const password = randomBytes(24).toString('base64url')
-  const { user } = await ok(admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { name: 'Synthetic release test' } }), 'create local auth fixture')
-  const client = createClient(s.API_URL, s.ANON_KEY, options); clients.push(client)
-  await ok(client.auth.signInWithPassword({ email, password }), 'sign in')
+  const user = await createUser(email, password)
+  const client = await login(user, password)
   const profileApi = services(client)('src/services/profile.service.ts')
   await Promise.all([profileApi.ensureOwnProfile(user, type), profileApi.ensureOwnProfile(user, type)])
   await ok(client.rpc('set_own_account_type', { account_type_param: type }), 'choose account type')
@@ -43,17 +27,14 @@ async function account(type) {
 // server request. Tests the actual service's ambiguous-outcome behavior.
 async function responseLossClient(actor) {
   let target = null, targetMethod = 'POST'
-  const client = createClient(s.API_URL,s.ANON_KEY,{...options,global:{fetch:async(input,init)=>{
+  const client = forSession(actor.user, actor.client.cookie, async(input,init)=>{
     const response=await fetch(input,init)
     if(target && new URL(typeof input==='string'?input:input.url || String(input)).pathname.endsWith(target) && (init?.method || 'GET')===targetMethod && response.ok) {
       if (targetMethod !== 'GET') target=null
       throw new TypeError('Synthetic lost response')
     }
     return response
-  }}})
-  clients.push(client)
-  const {data:{session}}=await actor.client.auth.getSession()
-  await ok(client.auth.setSession(session),'prepare response-loss session')
+  })
   return {client,dropNext:(path,method='POST')=>{target=path;targetMethod=method},restore:()=>{target=null}}
 }
 async function testResponseLoss() {
@@ -98,10 +79,12 @@ async function main() {
   console.log('PASS: real Auth + RLS onboarding for business, freelancer and personal; foreign organization joining denied')
   const legacyOwner=await account('business')
   const legacyClient=await ok(legacyOwner.client.from('clients').insert({organization_id:legacyOwner.org.id,name:'Synthetic legacy client'}).select().single(),'create legacy client')
-  const legacyInvoice=await ok(admin.from('invoices').insert({organization_id:legacyOwner.org.id,client_id:legacyClient.id,invoice_number:'LEGACY-QA',issue_date:'2025-01-01',due_date:'2025-02-01',subtotal:50,total:50,currency:'USD',status:'PAID',paid_at:'2025-01-20'}).select().single(),'seed synthetic legacy invoice')
+  await seed('invoices', {organization_id:legacyOwner.org.id,client_id:legacyClient.id,invoice_number:'LEGACY-QA',issue_date:'2025-01-01',due_date:'2025-02-01',subtotal:50,total:50,currency:'USD',status:'PAID',paid_at:'2025-01-20'})
   const legacyLoss=await responseLossClient(legacyOwner),legacyApi=services(legacyLoss.client)('src/services/invoices.service.ts')
   const legacyRequest=randomUUID(),legacyReview={action:'record_payment',amount:20,paid_on:'2025-01-15',method:'bank_transfer',reference:'Synthetic remittance',evidence:'Synthetic remittance reviewed for local testing'}
-  assert.equal((await legacyApi.getLegacyPaidInvoices()).length,1)
+  const queue = await legacyApi.getLegacyPaidInvoices()
+  assert.equal(queue.length,1)
+  const legacyInvoice = queue[0]
   legacyLoss.dropNext('/rpc/review_legacy_payment')
   await assert.rejects(legacyApi.reviewLegacyPayment(legacyInvoice,legacyReview,legacyRequest),/Could not confirm/)
   await legacyApi.reviewLegacyPayment(legacyInvoice,legacyReview,legacyRequest)
@@ -110,10 +93,9 @@ async function main() {
   assert.equal(reconciled.legacy_reviews.length,1);assert.equal(reconciled.legacy_reviews[0].original_paid_at.slice(0,10),'2025-01-20')
   assert.equal((await legacyApi.getLegacyPaidInvoices()).length,0)
   await denied(outsider.client.from('legacy_payment_reviews').insert({id:randomUUID(),invoice_id:legacyInvoice.id}),'direct review insertion denied')
-  assert.equal((await ok(outsider.client.from('legacy_payment_reviews').select('*'),'foreign reviews hidden')).length,0)
+  await denied(outsider.client.from('legacy_payment_reviews').select('*'),'private reviews unavailable directly')
   console.log('PASS: legacy payment queue, evidence-backed partial receipt, lost-response recovery, preserved history, balance and cross-workspace denial')
-  const membership = await ok(owner.client.from('workspace_memberships').select('*').single(), 'read own membership')
-  assert.equal(membership.workspace_id,owner.org.id)
+  await denied(owner.client.from('workspace_memberships').select('*'),'membership view is private')
   await denied(owner.client.from('workspace_memberships').update({role:'OWNER'}).eq('user_id',outsider.user.id),'cannot forge membership')
   await Promise.all([{payment_terms:0},{default_currency:'EUR',accounting_basis:'accrual'}].map(p_patch=>ok(owner.client.rpc('set_own_preferences',{p_patch}),'save preferences')))
   const preferences=(await ok(owner.client.from('users').select('preferences').eq('id',owner.user.id).single(),'read preferences')).preferences
@@ -162,10 +144,9 @@ async function main() {
   assert.equal(contacts.length,1);assert.ok(contacts[0].archived_at)
   assert.equal((await ok(outsider.client.from('workspace_contacts').select('*').eq('id',vendor.id),'foreign contacts invisible')).length,0)
   const reviewerEmail=`reviewer-${randomUUID()}@example.invalid`,reviewerPassword=randomBytes(24).toString('base64url')
-  const {user:reviewerUser}=await ok(admin.auth.admin.createUser({email:reviewerEmail,password:reviewerPassword,email_confirm:true}),'local reviewer auth fixture')
-  await ok(admin.from('users').insert({id:reviewerUser.id,email:reviewerEmail,name:'Synthetic reviewer',account_type:'business',role:'ADMIN',organization_id:owner.org.id}),'local reviewer profile')
-  const reviewer=createClient(s.API_URL,s.ANON_KEY,options);clients.push(reviewer)
-  await ok(reviewer.auth.signInWithPassword({email:reviewerEmail,password:reviewerPassword}),'reviewer sign in')
+  const reviewerUser=await createUser(reviewerEmail,reviewerPassword)
+  await seed('users', {id:reviewerUser.id,email:reviewerEmail,name:'Synthetic reviewer',account_type:'business',role:'ADMIN',organization_id:owner.org.id})
+  const reviewer=await login(reviewerUser,reviewerPassword)
   const expenseApi=services(owner.client)('src/services/expenses.service.ts')
   const expenseId=randomUUID(),expenseInput={user_id:owner.user.id,amount:12,currency:'USD',expense_date:'2026-01-01',status:'DRAFT'}
   let reviewedExpense=await expenseApi.createExpense(expenseInput,expenseId)
@@ -190,19 +171,18 @@ async function main() {
   const expenseService = load('src/services/expenses.service.ts')
   const file = new File([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN9kAAAAASUVORK5CYII=', 'base64')], 'synthetic.png', { type: 'image/png' })
   const receiptPath = await expenseService.uploadReceipt(file)
-  const signedUrl = await expenseService.getReceiptUrl({ receipt_path: receiptPath })
-  assert.equal((await fetch(signedUrl)).status, 200)
-  const signedAt = Date.now()
-  await assert.rejects(services(outsider.client)('src/services/expenses.service.ts').getReceiptUrl({ receipt_path: receiptPath }))
-  await denied(outsider.client.storage.from('receipts').upload(`${owner.user.id}/${randomUUID()}.png`, file), 'cannot upload to foreign receipt prefix')
+  const receiptUrl = await expenseService.getReceiptUrl({ receipt_path: receiptPath })
+  assert.equal((await owner.client.api(receiptUrl)).status,200)
+  assert.equal((await outsider.client.api(receiptUrl)).status,404)
+  assert.equal((await outsider.client.api(receiptUrl,{method:'PUT',body:file})).status,404)
   await assert.rejects(expenseService.uploadReceipt(new File(['bad'], 'bad.html', { type: 'text/html' })))
   await assert.rejects(expenseService.uploadReceipt(new File([new Uint8Array(10*1024*1024+1)], 'large.png', { type:'image/png' })))
   await assert.rejects(expenseService.getReceiptUrl({receipt_url:'https://example.invalid/storage/v1/object/sign/receipts/fake'}))
-  console.log('PASS: receipt upload/open, cross-workspace signing/upload denial, invalid types/sizes/legacy origins rejected')
+  console.log('PASS: receipt upload/open, cross-workspace read/upload denial, invalid types/sizes/legacy origins rejected')
   const customer = await ok(owner.client.from('clients').insert({ organization_id: owner.org.id, name: 'Synthetic client' }).select().single(), 'create client')
   const rows = Array.from({length:1005},(_,n)=>({id:randomUUID(),organization_id:owner.org.id,client_id:customer.id,invoice_number:`BULK-${n}`,issue_date:'2026-01-01',due_date:'2026-02-01',subtotal:1,total:1,status:'SENT'}))
-  await ok(admin.from('invoices').insert(rows), 'seed large dataset locally')
-  await ok(admin.from('invoice_payments').insert(rows.map(row=>({id:randomUUID(),invoice_id:row.id,amount:0.5,paid_on:'2026-01-02',method:'other',recorded_by:owner.user.id}))), 'seed partial payments locally')
+  await seed('invoices', rows)
+  await seed('invoice_payments', rows.map(row=>({id:randomUUID(),invoice_id:row.id,amount:0.5,paid_on:'2026-01-02',method:'other',recorded_by:owner.user.id})))
   const invoices = await load('src/services/invoices.service.ts').getInvoices()
   assert.equal(invoices.length,1005); assert.equal(new Set(invoices.map(row=>row.id)).size,1005)
   assert.equal(invoices.reduce((total,row)=>total+row.balance_due,0),502.5)
@@ -210,21 +190,21 @@ async function main() {
   const exported = await exports.getExportRows('invoices'), exportedPayments = await exports.getExportRows('invoice_payments')
   assert.equal(exported.length,1005); assert.equal(exportedPayments.length,1005)
   assert.ok(exported.every(row=>!Object.hasOwn(row,'issued_snapshot')))
-  await ok(owner.client.from('expenses').insert({user_id:owner.user.id,expense_date:'2026-01-01',amount:1,receipt_path:receiptPath}), 'save receipt reference')
+  const savedExpense = await expenseService.createExpense({ user_id:owner.user.id,expense_date:'2026-01-01',amount:1,currency:'USD',status:'DRAFT',receipt_path:receiptPath })
+  assert.equal(savedExpense.receipt_path,receiptPath)
   const exportedExpenses = await exports.getExportRows('expenses')
   assert.equal(exportedExpenses.length,2); assert.ok(exportedExpenses.every(row=>!Object.hasOwn(row,'receipt_path')&&!Object.hasOwn(row,'receipt_url')))
   assert.equal((await services(outsider.client)('src/services/exports.service.ts').getExportRows('invoices')).length,0)
   await assert.rejects(exports.getExportRows('users'))
   console.log('PASS: actual invoice/payment/export services read all 1,005 rows beyond the API cap; balances, export redaction and isolation verified')
   const invoiceService = load('src/services/invoices.service.ts')
-  const second = createClient(s.API_URL,s.ANON_KEY,options);clients.push(second)
-  await ok(second.auth.signInWithPassword({email:owner.email,password:owner.password}), 'second independent session')
+  const second = await login(owner.user,owner.password)
   const otherSession = services(second)('src/services/invoices.service.ts')
   const id = randomUUID(), input = {client_id:customer.id,issue_date:'2026-01-01',due_date:'2026-02-01',tax_rate:0,currency:'USD'}, lines=[{description:'Retry test',quantity:1,rate:100}]
   await invoiceService.saveInvoiceDraft(id,input,lines)
   const firstView = await invoiceService.getInvoice(id), secondView = await otherSession.getInvoice(id)
   await invoiceService.saveInvoiceDraft(id,{...input,notes:'First writer'},lines,firstView.updated_at)
-  await assert.rejects(otherSession.saveInvoiceDraft(id,{...input,notes:'Stale writer'},lines,secondView.updated_at), error=>error.code==='PT409')
+  await assert.rejects(otherSession.saveInvoiceDraft(id,{...input,notes:'Stale writer'},lines,secondView.updated_at), error=>error.outcome==='rejected')
   const sender = {name:'Synthetic billing studio',email:'billing@example.invalid'}
   const draft = await invoiceService.getInvoice(id)
   await assert.rejects(invoiceService.invoiceAction(draft,'issue'),/billing name/)
@@ -268,7 +248,7 @@ async function main() {
   await freelancerApi.invoiceAction(await freelancerApi.getInvoice(timeInvoiceId),'cancel')
   await freelancerApi.createInvoiceFromTime(randomUUID(),[timeEntry.id],timeInput)
   console.log('PASS: real API payment correction/retry/replacement/export and time reservation/retry/duplicate denial/cancellation/rebilling')
-  const ownerCookie = await cookieHeader(owner), outsiderCookie = await cookieHeader(outsider)
+  const ownerCookie = owner.client.cookie, outsiderCookie = outsider.client.cookie
   const reportUrl = `${appOrigin}/api/reports/workspace?year=2026&month=1&currency=USD&basis=cash`
   assert.equal((await fetch(reportUrl)).status,401)
   assert.equal((await fetch(`${reportUrl}&user_id=${outsider.user.id}`,{headers:{cookie:ownerCookie}})).status,400)
@@ -289,7 +269,7 @@ async function main() {
   assert.equal((await fiscal.text()).split('\r\n').length,1)
   const accrual=await fetch(reportUrl.replace('basis=cash','basis=accrual'),{headers:{cookie:ownerCookie}})
   assert.equal((await accrual.text()).split('\r\n').length,1+1006+costs.length)
-  await ok(admin.from('expenses').insert({user_id:owner.user.id,expense_date:'2026-01-03',amount:2,currency:'USD',status:'REIMBURSED',description:'Synthetic reimbursed export'}),'seed reimbursed export fixture')
+  await seed('expenses', {user_id:owner.user.id,expense_date:'2026-01-03',amount:2,currency:'USD',status:'REIMBURSED',description:'Synthetic reimbursed export'})
   const reimbursedCsv=await fetch(reportUrl,{headers:{cookie:ownerCookie}})
   assert.equal(reimbursedCsv.status,200)
   assert.match(await reimbursedCsv.text(),/"Synthetic reimbursed export","2","REIMBURSED"/)
@@ -304,35 +284,27 @@ async function main() {
   assert.match(pdfResponse.headers.get('cache-control'),/no-store/)
   assert.match(pdfResponse.headers.get('content-disposition'),/^attachment;/)
   assert.equal((await pdfResponse.text()).slice(0,5),'%PDF-')
-  const { data: { session: ownerSession } } = await owner.client.auth.getSession()
-  const aiHeaders = {origin:appOrigin,authorization:`Bearer ${ownerSession.access_token}`,'content-type':'application/json'}
+  const aiHeaders = {origin,cookie:ownerCookie,'content-type':'application/json'}
   const aiBody = JSON.stringify({task:'invoice_line',payload:'Synthetic work at 10'})
   assert.equal((await fetch(`${appOrigin}/api/ai`,{method:'POST',headers:aiHeaders,body:aiBody})).status,503)
   assert.equal((await fetch(`${appOrigin}/api/ai`,{method:'POST',headers:{...aiHeaders,origin:'https://example.invalid'},body:aiBody})).status,403)
   console.log('PASS: production-mode same-origin AI request reaches disabled-provider fallback; cross-origin request denied')
   console.log('PASS: authenticated PDF route renders a real PDF; anonymous, foreign-workspace and malformed requests denied; private/no-store headers set')
-  await ok(admin.from('users').update({is_active:false}).eq('id',owner.user.id),'disable synthetic user')
+  await setAccess(owner.user.id,false)
   assert.equal((await fetch(reportUrl,{headers:{cookie:ownerCookie}})).status,403)
-  assert.equal((await invoiceService.getInvoices()).length,0)
-  assert.equal((await fetch(pdfUrl,{headers:{cookie:ownerCookie}})).status,404)
-  await assert.rejects(expenseService.getReceiptUrl({receipt_path:receiptPath}))
+  await assert.rejects(invoiceService.getInvoices())
+  assert.equal((await fetch(pdfUrl,{headers:{cookie:ownerCookie}})).status,403)
+  assert.equal((await owner.client.api(receiptUrl)).status,403)
   await assert.rejects(invoiceService.saveInvoiceDraft(randomUUID(),input,lines))
-  await ok(admin.from('users').update({is_active:true,role:'MEMBER'}).eq('id',owner.user.id),'demote synthetic user')
+  await setAccess(owner.user.id,true,'MEMBER')
   assert.equal((await fetch(reportUrl,{headers:{cookie:ownerCookie}})).status,403)
   assert.equal((await invoiceService.getInvoices()).length,0)
   await assert.rejects(invoiceService.recordInvoicePayment(id,{...payment,id:randomUUID(),amount:1}))
-  await ok(admin.from('users').update({role:'OWNER'}).eq('id',owner.user.id),'restore synthetic role')
-  const jwtPart = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-  const expired = [jwtPart({alg:'HS256',typ:'JWT'}),jwtPart({sub:owner.user.id,role:'authenticated',aud:'authenticated',exp:1})].join('.')
-  const token = `${expired}.${createHmac('sha256',s.JWT_SECRET).update(expired).digest('base64url')}`
-  const response = await fetch(`${s.API_URL}/rest/v1/invoices?select=id`,{headers:{apikey:s.ANON_KEY,authorization:`Bearer ${token}`}})
-  assert.equal(response.status,401)
-  console.log('PASS: disabled users, role changes and expired sessions are denied through real API requests')
-  // The application requests 60-second URLs; wait only the remaining lifetime.
-  await new Promise(resolve=>setTimeout(resolve,Math.max(0, signedAt+65000-Date.now())))
-  assert.notEqual((await fetch(signedUrl,{cache:'no-store'})).status,200)
-  const fresh = await expenseService.getReceiptUrl({receipt_path:receiptPath})
-  assert.equal((await fetch(fresh)).status,200)
-  console.log('PASS: actual 60-second receipt link expires; a fresh authorized link opens')
+  await setAccess(owner.user.id,true,'OWNER')
+  await expire(owner.user.id)
+  assert.equal((await owner.client.api(receiptUrl)).status,401)
+  assert.equal((await fetch(reportUrl,{headers:{cookie:ownerCookie}})).status,401)
+  assert.equal((await (await login(owner.user,owner.password)).api(receiptUrl)).status,200)
+  console.log('PASS: disabled accounts, changed roles and expired sessions lose access, and a new session can read the receipt')
 }
-main().catch(error=>{console.error('FAIL:',error.name,error.message);process.exitCode=1}).finally(()=>{for(const client of clients)client.auth.stopAutoRefresh()})
+finish(main)

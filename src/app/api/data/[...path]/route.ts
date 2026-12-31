@@ -1,4 +1,3 @@
-import { usesRenderBackend } from '@/lib/platform/config'
 import { identityToken, privateDataOrigin, requireIdentity, validateOrigin } from '@/lib/platform/server'
 import { readBoundedJson } from '@/lib/http'
 import { AiHttpError } from '@/lib/ai/server'
@@ -17,7 +16,6 @@ const commands = new Set(['search_records', 'overview_totals', 'bill_action', 'c
 const responseHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
 
 async function handle(request: Request, context: { params: Promise<{ path: string[] }> }) {
-  if (!usesRenderBackend) return Response.json({ message: 'Not found' }, { status: 404, headers: responseHeaders })
   try {
     const parts = (await context.params).path
     const rpc = parts.length === 2 && parts[0] === 'rpc' && commands.has(parts[1])

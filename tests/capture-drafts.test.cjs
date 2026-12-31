@@ -31,7 +31,7 @@ test('private draft HTTP lifecycle, RLS, stale writers, response-loss recovery a
     const load=appLoader({'@/lib/ai/receipt-file':validator,'pg':{Pool:OwnedPool},'@/lib/platform/server':{
       requireIdentity:async headers=>{if(!headers.get('authorization'))throw new AiHttpError(401,'Denied');return{id:identity,email:'sample@example.invalid'}},
       validateOrigin:headers=>{if(headers.get('origin')!=='http://127.0.0.1:4174')throw new AiHttpError(403,'Denied')},
-    },'@/lib/ai/server':{AiHttpError}},{NEXT_PUBLIC_BACKEND:'render',DATA_DATABASE_URL:'local-test-only'})
+    },'@/lib/ai/server':{AiHttpError}},{DATA_DATABASE_URL:'local-test-only'})
     const route=load('src/app/api/capture-drafts/route.ts')
     async function request(method,input,extra={}) {
       const headers={origin:'http://127.0.0.1:4174',authorization:'fixture',...extra}

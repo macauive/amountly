@@ -1,15 +1,15 @@
 'use client'
 
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { Session, User as SupabaseUser } from '@supabase/supabase-js'
-import { getSupabaseClient } from '@/lib/supabase'
+import type { Session, AuthUser } from '@/lib/platform/browser'
+import { getBrowserClient } from '@/lib/platform/browser'
 import { ensureOwnProfile } from '@/services/profile.service'
 import type { User, Organization } from '@/types/models'
 import { AccountType, Role } from '@/types/enums'
 
 interface AuthState {
   session: Session | null
-  supabaseUser: SupabaseUser | null
+  authUser: AuthUser | null
   user: User | null
   organization: Organization | null
   isLoading: boolean
@@ -22,7 +22,7 @@ interface AuthState {
 interface AuthContextValue extends AuthState {
   login: (email: string, password: string) => Promise<{ error: string | null }>
   signUp: (email: string, password: string, name: string) => Promise<{ error: string | null; needsVerification: boolean }>
-  verifyEmailOtp: (params: { email?: string; token?: string; tokenHash?: string; type?: VerificationType }) => Promise<{ error: string | null; nextPath: string }>
+  verifyEmailOtp: (params: { email: string; token: string }) => Promise<{ error: string | null; nextPath: string }>
   resendVerification: (email: string) => Promise<{ error: string | null }>
   logout: () => Promise<void>
   setAccountType: (accountType: AccountType) => Promise<{ error: string | null }>
@@ -31,8 +31,6 @@ interface AuthContextValue extends AuthState {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
-
-type VerificationType = 'signup' | 'email' | 'magiclink' | 'recovery' | 'invite' | 'email_change'
 
 function mapUser(data: Record<string, unknown>): User {
   return {
@@ -57,7 +55,7 @@ function getRecoveryPath(user: User | null): string | null {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AuthState>({
     session: null,
-    supabaseUser: null,
+    authUser: null,
     user: null,
     organization: null,
     isLoading: true,
@@ -67,13 +65,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     error: null,
   })
 
-  const supabase = getSupabaseClient()
+  const db = getBrowserClient()
   const [locked, setLocked] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const authRevision = useRef(0)
 
   const fetchUserProfile = async (userId: string): Promise<User | null> => {
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('users')
       .select('*')
       .eq('id', userId)
@@ -87,7 +85,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   const fetchOrganization = async (organizationId: string): Promise<Organization | null> => {
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from('organizations')
       .select('*')
       .eq('id', organizationId)
@@ -107,7 +105,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!session?.user) {
         setState({
           session: null,
-          supabaseUser: null,
+          authUser: null,
           user: null,
           organization: null,
           isLoading: false,
@@ -122,8 +120,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const user = await fetchUserProfile(session.user.id)
       if (revision !== authRevision.current) return
       if (user && !user.is_active) {
-        await supabase.auth.signOut({ scope: 'local' })
-        setState({ session: null, supabaseUser: null, user: null, organization: null,
+        await db.auth.signOut()
+        setState({ session: null, authUser: null, user: null, organization: null,
           isLoading: false, isAuthenticated: false, isProfileReady: false,
           recoveryPath: null, error: 'This account is inactive. Contact your workspace owner.' })
         return
@@ -139,7 +137,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       setState({
         session,
-        supabaseUser: session.user,
+        authUser: session.user,
         user,
         organization,
         isLoading: false,
@@ -153,7 +151,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Show a safe recovery message without logging profile or provider details.
       setState({
         session,
-        supabaseUser: session?.user ?? null,
+        authUser: session?.user ?? null,
         user: null,
         organization: null,
         isLoading: false,
@@ -176,11 +174,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== 'undefined') window.addEventListener('storage', syncLock)
     let pending: ReturnType<typeof setTimeout> | undefined
     const initialRevision = authRevision.current
-    void supabase.auth.getSession().then(({ data: { session } }) => {
+    void db.auth.getSession().then(({ data: { session } }) => {
       if (active && authRevision.current === initialRevision) void bootstrapAuthState(session)
     })
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+    const { data: { subscription } } = db.auth.onAuthStateChange(
       (event, session) => {
         authRevision.current++
         if (pending) clearTimeout(pending)
@@ -189,7 +187,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } else if (event === 'SIGNED_OUT') {
           setState({
             session: null,
-            supabaseUser: null,
+            authUser: null,
             user: null,
             organization: null,
             isLoading: false,
@@ -212,7 +210,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (email: string, password: string) => {
     setState(prev => ({ ...prev, isLoading: true, error: null }))
 
-    const { error } = await supabase.auth.signInWithPassword({
+    const { error } = await db.auth.signInWithPassword({
       email,
       password,
     })
@@ -228,12 +226,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signUp = async (email: string, password: string, name: string) => {
     setState(prev => ({ ...prev, isLoading: true, error: null }))
 
-    const { data, error } = await supabase.auth.signUp({
+    const { error } = await db.auth.signUp({
       email,
       password,
-      options: {
-        data: { name },
-      },
+      name,
     })
 
     if (error) {
@@ -241,47 +237,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { error: error.message, needsVerification: false }
     }
 
-    if (data.user && !data.session) {
-      setState(prev => ({ ...prev, isLoading: false }))
-      return { error: null, needsVerification: true }
-    }
-
-    return { error: null, needsVerification: false }
+    setState(prev => ({ ...prev, isLoading: false }))
+    return { error: null, needsVerification: true }
   }
 
-  const verifyEmailOtp = async ({
-    email,
-    token,
-    tokenHash,
-    type = 'signup',
-  }: {
-    email?: string
-    token?: string
-    tokenHash?: string
-    type?: VerificationType
-  }) => {
+  const verifyEmailOtp = async ({ email, token }: { email: string; token: string }) => {
     setState(prev => ({ ...prev, isLoading: true, error: null }))
 
-    if (!tokenHash && (!email || !token)) {
+    if (!email || !token) {
       const message = 'Missing verification code.'
       setState(prev => ({ ...prev, isLoading: false, error: message }))
       return { error: message, nextPath: '/verify' }
     }
 
-    const response = tokenHash
-      ? await supabase.auth.verifyOtp({
-          token_hash: tokenHash,
-          type,
-        })
-      : await supabase.auth.verifyOtp({
-          email: email as string,
-          token: token as string,
-          type,
-        })
+    const response = await db.auth.verifyOtp({ email, token })
 
     if (response.error) {
-      setState(prev => ({ ...prev, isLoading: false, error: response.error.message }))
-      return { error: response.error.message, nextPath: '/verify' }
+      const message = response.error.message
+      setState(prev => ({ ...prev, isLoading: false, error: message }))
+      return { error: message, nextPath: '/verify' }
     }
 
     await bootstrapAuthState(response.data.session ?? null)
@@ -293,8 +267,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   const resendVerification = async (email: string) => {
-    const { error } = await supabase.auth.resend({
-      type: 'signup',
+    const { error } = await db.auth.resend({
       email,
     })
 
@@ -313,9 +286,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Only a pending bit crosses tabs. Never persist identity or session data here.
     try { localStorage.setItem('amountly.logoutPending', '1') } catch { /* Keep the in-memory lock. */ }
     try {
-      const result = await supabase.auth.signOut()
+      const result = await db.auth.signOut()
       if (result.error) {
-        const check = await supabase.auth.getSession()
+        const check = await db.auth.getSession()
         if (check.error || check.data.session) return
       }
       try { localStorage.removeItem('amountly.logoutPending') } catch { /* Storage may be unavailable. */ }
@@ -326,17 +299,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   const setAccountType = async (accountType: AccountType) => {
-    if (!state.supabaseUser) {
+    if (!state.authUser) {
       return { error: 'Not authenticated' }
     }
 
     try {
-      await ensureOwnProfile(state.supabaseUser, accountType)
+      await ensureOwnProfile(state.authUser, accountType)
     } catch {
       return { error: 'Could not finish setting up your profile. Please try again.' }
     }
 
-    const { error } = await supabase.rpc('set_own_account_type', {
+    const { error } = await db.rpc('set_own_account_type', {
       account_type_param: accountType,
     })
 
@@ -349,11 +322,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   const createOrganization = async (name: string) => {
-    if (!state.supabaseUser) {
+    if (!state.authUser) {
       return { error: 'Not authenticated' }
     }
 
-    const { data: org, error: orgError } = await supabase
+    const { data: org, error: orgError } = await db
       .from('organizations')
       .insert({ name })
       .select()
@@ -363,13 +336,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { error: orgError?.message || 'Failed to create organization' }
     }
 
-    const { error: userError } = await supabase
+    const { error: userError } = await db
       .from('users')
       .update({
         organization_id: org.id,
         role: Role.owner,
       })
-      .eq('id', state.supabaseUser.id)
+      .eq('id', state.authUser.id)
 
     if (userError) {
       return { error: userError.message }
@@ -380,7 +353,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   const refreshUser = async () => {
-    const { data: { session } } = await supabase.auth.getSession()
+    const { data: { session } } = await db.auth.getSession()
     await bootstrapAuthState(session)
   }
 

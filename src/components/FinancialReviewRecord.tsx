@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/contexts/AuthContext'
 import { z } from 'zod/v3'
-import { getSupabaseClient } from '@/lib/supabase'
+import { getBrowserClient } from '@/lib/platform/browser'
 import { expenseCategoryLabels } from '@/types/enums'
 import { safeReturnHref,recordStatusLabel } from '@/lib/record-search'
 import { expenseHref } from '@/lib/expense-navigation'
@@ -28,9 +28,9 @@ function RecordDetail({kind,id,returnTo}:{kind:string;id:string;returnTo?:string
     void(async()=>{
       try {
         const query=recordQuerySchema.parse({kind,id})
-        const {data}=await getSupabaseClient().auth.getSession()
+        const {data}=await getBrowserClient().auth.getSession()
         if(!data.session)throw new Error()
-        const response=await fetch('/api/financial-review/record',{method:'POST',headers:{'Content-Type':'application/json',...(data.session.access_token?{Authorization:`Bearer ${data.session.access_token}`}:{})},body:JSON.stringify(query),cache:'no-store'})
+        const response=await fetch('/api/financial-review/record',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(query),cache:'no-store'})
         if(!response.ok)throw new Error()
         const result=summarySchema.parse(await response.json())
         if(result.id!==id||result.kind!==kind)throw new Error()

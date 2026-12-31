@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { Pool } from 'pg'
 import { z } from 'zod/v3'
 import { requireIdentity, validateOrigin } from '@/lib/platform/server'
-import { requiredSecret, usesRenderBackend } from '@/lib/platform/config'
+import { requiredSecret } from '@/lib/platform/config'
 import { AiHttpError } from '@/lib/ai/server'
 import { readBoundedBytes, readBoundedJson } from '@/lib/http'
 import { validateReceiptFile } from '@/lib/ai/receipt-file'
@@ -21,7 +21,6 @@ const deleteSchema = z.object({ id: z.string().uuid(), revision: z.number().int(
 const normalize = (row: Record<string, unknown>) => captureDraftSchema.parse({ ...row, updated_at: (row.updated_at as Date).toISOString() })
 
 async function handle(request: Request) {
-  if (!usesRenderBackend) return Response.json({ error: 'Not found' }, { status: 404, headers })
   let release: (() => void) | null = null
   let tx
   try {
