@@ -66,9 +66,12 @@ test('failed logout stays locked while the session is live or cannot be checked'
 test('a bills-only review avoids unrelated invoice and expense requests',async()=>{
   const {loadReviewSnapshot}=app('src/lib/financial-review/service.ts')
   const actor={id:'00000000-0000-4000-8000-000000000001',is_active:true,role:'MEMBER',account_type:'personal',organization_id:null}
-  const tables=[]
-  const builder={select:()=>builder,eq:()=>builder,in:()=>builder,order:()=>builder,range:async()=>({data:[]})}
-  const result=await loadReviewSnapshot({from:table=>{tables.push(table);return builder}},actor,{start:'2026-12-01',end:'2026-12-15',currency:'USD'},'bills')
-  assert.deepEqual(tables,['bills','bills'])
+  const requests=[]
+  const client={rpc:async(name,args)=>{
+    requests.push([name,args.p_domain])
+    return {data:{actor,snapshot:{invoices:[],payments:[],bills:[],expenses:[]}}}
+  }}
+  const result=await loadReviewSnapshot(client,actor,{start:'2026-12-01',end:'2026-12-15',currency:'USD'},'bills')
+  assert.deepEqual(requests,[['review_snapshot','bills']])
   assert.equal(result.invoices.length,0)
 })

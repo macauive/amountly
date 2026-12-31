@@ -6,8 +6,7 @@ import { InvoicePDF } from '@/components/InvoicePDF'
 import { mapInvoice } from '@/lib/invoice-records'
 import { invoicePdfFilename } from '@/lib/invoice-document'
 
-// This Node API uses the installed React runtime, matching react-pdf's reconciler.
-// App Router's separately bundled React runtime is incompatible with this app's React 18 renderer.
+// Keep the document and PDF renderer on the same Node React runtime.
 
 const noStore = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
 export default async function handler(request: NextApiRequest, response: NextApiResponse) {

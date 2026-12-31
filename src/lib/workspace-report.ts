@@ -33,24 +33,16 @@ export type ExpenseEvidence = z.infer<typeof expenseEvidenceSchema>
 export type ReportRow = { id:string; date:string; type:string; name:string; amount:number; status:string }
 export type ReportScope = { ownerId:string; period:ReturnType<typeof reportPeriod>; deadline?:number }
 
-// Caller supplies a cookie-authenticated, non-privileged client. Every read is
-// governed by RLS; no ownership identifier is accepted from the URL.
-// Verify the ordered result before releasing a file. Both passes run under
-// the original actor's RLS. Reject drift rather than merging inconsistent pages.
-export async function loadWorkspaceReport(client: Pick<SupabaseClient,'from'>, query: z.infer<typeof workspaceReportQuery>, scope?:ReportScope) {
-  const report = await readReport(client,query,scope)
-  const check = await readReport(client,query,scope)
-  if (JSON.stringify(report) !== JSON.stringify(check)) throw new Error('Records changed during export')
-  return report
-}
-
-async function readReport(client: Pick<SupabaseClient,'from'>, query: z.infer<typeof workspaceReportQuery>, scope?:ReportScope) {
+// The database resolves the active workspace from the session. Income and
+// expenses share one statement snapshot, including any payment reversals.
+export async function loadWorkspaceReport(client: Pick<SupabaseClient,'rpc'>, query: z.infer<typeof workspaceReportQuery>, scope?:ReportScope) {
   const period = scope?.period ?? reportPeriod(query.year,query.month)
   const rows: ReportRow[] = []
   const expenses:ExpenseEvidence[] = []
   if (scope) z.string().uuid().parse(scope.ownerId)
-  function checkScope(owner:string, day:string, currency:string) {
-    if (scope && (owner !== scope.ownerId || day < period.start || day >= period.endExclusive || currency !== query.currency)) throw new Error('Report scope mismatch')
+  function checkScope(owner:string | undefined, day:string, currency:string) {
+    if ((scope && owner !== scope.ownerId) || day < period.start || day >= period.endExclusive || currency !== query.currency)
+      throw new Error('Report scope mismatch')
   }
   let estimatedBytes = 0
   function add(row: typeof rows[number]) {
@@ -58,60 +50,42 @@ async function readReport(client: Pick<SupabaseClient,'from'>, query: z.infer<ty
     if (estimatedBytes > 2_000_000) throw new ReportLimitError()
     rows.push(row)
   }
-  const pageSize = 200
-  const maxRecords = 10000
-  async function pages<T>(build: (offset:number) => PromiseLike<{data:unknown;error:unknown}>, schema:z.ZodType<T,z.ZodTypeDef,unknown>, collect:(row:T)=>void) {
-    for (let offset=0; ; offset+=pageSize) {
-      if (scope?.deadline && Date.now() > scope.deadline) throw new Error('Report timed out')
-      const page = await build(offset)
-      if (page.error) throw new Error('Report read failed')
-      const records = z.array(schema).max(pageSize).parse(page.data)
-      if (offset + records.length > maxRecords) throw new ReportLimitError()
-      records.forEach(collect)
-      if (records.length < pageSize) return
-    }
+  function checkDeadline() {
+    if (scope?.deadline && Date.now() > scope.deadline) throw new Error('Report timed out')
   }
-  if (query.basis === 'cash') {
-    const ownedReceipt = receipt.extend({invoice:invoice.extend({user_id:z.string().uuid()})})
-    await pages(offset => {
-      let read = client.from('invoice_payments')
-      .select(`id,amount,paid_on,invoice:invoices!inner(invoice_number,currency,status${scope ? ',user_id' : ''}),reversal:invoice_payment_reversals(id)`)
-      .eq('invoice.currency',query.currency).in('invoice.status',['SENT','PAID','OVERDUE'])
-      .gte('paid_on',period.start).lt('paid_on',period.endExclusive).order('id')
-      if (scope) read = read.eq('invoice.user_id',scope.ownerId)
-      return read.range(offset,offset+pageSize-1)
-    }, scope ? ownedReceipt : receipt, row => {
-        if (scope) checkScope(ownedReceipt.parse(row).invoice.user_id,row.paid_on,row.invoice.currency)
-        const reversed = Array.isArray(row.reversal) ? row.reversal.length > 0 : !!row.reversal
-        if (!reversed) add({id:row.id,date:row.paid_on,type:'income',name:row.invoice.invoice_number,amount:row.amount,status:'RECEIVED'})
-      })
-  } else {
-    const ownedIssued = issued.extend({user_id:z.string().uuid()})
-    await pages(offset => {
-      let read = client.from('invoices').select(`id,invoice_number,currency,status,issue_date,total${scope ? ',user_id' : ''}`)
-      .eq('currency',query.currency).in('status',['SENT','PAID','OVERDUE'])
-      .gte('issue_date',period.start).lt('issue_date',period.endExclusive).order('id')
-      if (scope) read = read.eq('user_id',scope.ownerId)
-      return read.range(offset,offset+pageSize-1)
-    }, scope ? ownedIssued : issued, row => {
-      if (scope) checkScope(ownedIssued.parse(row).user_id,row.issue_date,row.currency)
-      add({id:row.id,date:row.issue_date,type:'income',name:row.invoice_number,amount:row.total,status:row.status})
-    })
-  }
-  await pages(offset => {
-    let read = client.from('expenses').select(`id,expense_date,amount,currency,description,merchant,status${scope ? ',user_id,category,receipt_path,receipt_url,reviewed_at' : ''}`)
-    .eq('currency',query.currency).is('archived_at',null).neq('status','REJECTED')
-    .gte('expense_date',`${period.start}T00:00:00Z`).lt('expense_date',`${period.endExclusive}T00:00:00Z`).order('id')
-    if (scope) read = read.eq('user_id',scope.ownerId)
-    return read.range(offset,offset+pageSize-1)
-  }, scope ? expenseEvidenceSchema : expense, row => {
-    if (scope) {
-      const evidence = expenseEvidenceSchema.parse(row)
-      checkScope(evidence.user_id,evidence.expense_date,evidence.currency)
-      expenses.push(evidence)
-    }
-    add({id:row.id,date:row.expense_date,type:'expense',name:row.description || row.merchant || 'Expense',amount:row.amount,status:row.status})
+  checkDeadline()
+  const {data,error} = await client.rpc('report_snapshot', {
+    p_start: period.start, p_end_exclusive: period.endExclusive, p_currency: query.currency,
+    p_basis: query.basis, p_evidence: !!scope,
   })
+  checkDeadline()
+  if (error) throw new Error('Report read failed')
+  if (data?.limit === true) throw new ReportLimitError()
+  const snapshot = z.object({income:z.array(z.unknown()),expenses:z.array(z.unknown())}).strict().parse(data)
+  if (snapshot.income.length > 10000 || snapshot.expenses.length > 10000) throw new ReportLimitError()
+  if (query.basis === 'cash') {
+    const owned = receipt.extend({invoice:invoice.extend({user_id:z.string().uuid()})})
+    for (const raw of snapshot.income) {
+      const row = receipt.parse(raw)
+      checkScope(scope && owned.parse(raw).invoice.user_id,row.paid_on,row.invoice.currency)
+      const reversed = Array.isArray(row.reversal) ? row.reversal.length > 0 : !!row.reversal
+      if (!reversed) add({id:row.id,date:row.paid_on,type:'income',name:row.invoice.invoice_number,amount:row.amount,status:'RECEIVED'})
+    }
+  } else {
+    const owned = issued.extend({user_id:z.string().uuid()})
+    for (const raw of snapshot.income) {
+      const row = issued.parse(raw)
+      checkScope(scope && owned.parse(raw).user_id,row.issue_date,row.currency)
+      add({id:row.id,date:row.issue_date,type:'income',name:row.invoice_number,amount:row.total,status:row.status})
+    }
+  }
+  for (const raw of snapshot.expenses) {
+    const row = expense.parse(raw)
+    const evidence = scope && expenseEvidenceSchema.parse(raw)
+    checkScope(evidence?.user_id,row.expense_date,row.currency)
+    if (evidence) expenses.push(evidence)
+    add({id:row.id,date:row.expense_date,type:'expense',name:row.description || row.merchant || 'Expense',amount:row.amount,status:row.status})
+  }
   rows.sort((a,b)=>a.date.localeCompare(b.date))
   const csv = workspacePeriodCsv(rows,period,query.currency,query.basis)
   if (new TextEncoder().encode(csv).byteLength > 2_000_000) throw new ReportLimitError()

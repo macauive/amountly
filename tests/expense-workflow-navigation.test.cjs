@@ -35,7 +35,7 @@ function renderPage(page, accountType, expenses, time = [], invoiceState='ready'
         const index = slot++
         const replacements = review
           ? { 0: [...expenses.map(record => ({ kind: 'expenses', record })), ...time.map(record => ({ kind: 'time_entries', record }))], 4: false }
-          : { 0: { rows: expenses, status:'ready' }, 2: {rows:[],status:invoiceState} }
+          : { 0: { rows: [{currency:'USD',recent:expenses,review:expenses.length,drafts:expenses.length}], status:'ready' }, 2: {rows:[],status:invoiceState} }
         return [Object.hasOwn(replacements, index) ? replacements[index] : initial, () => {}]
       },
       useEffect: () => {}, useCallback: callback => callback, useRef: initial => ({ current: initial }),

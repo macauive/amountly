@@ -12,15 +12,21 @@ async function request(options={}) {
   const client={
     auth:{getUser:async()=>options.auth ?? {data:{user:{id:id(99)}},error:null}},
     from:table=>{
-      const call={table,filters:[]}; calls.push(call)
-      const builder={
-        select:fields=>{call.fields=fields; return builder},
-        maybeSingle:async()=>options.profile ?? {data:{account_type:'business',role:'OWNER',is_active:true}},
-        range:async(from,to)=>options.failure === table ? {error:{message:'private database error'}}
-          : {data:options.pages ? options.pages(table,from,to) : (options[table] ?? (table==='invoice_payments' ? [receipt] : []))},
-      }
-      for(const op of ['eq','in','gte','lt','order','is','neq']) builder[op]=(...args)=>{call.filters.push([op,...args]);return builder}
+      assert.equal(table,'users')
+      calls.push({table})
+      const builder={select:()=>builder,eq:()=>builder,
+        maybeSingle:async()=>{
+          const profile=clients>1 && options.fresh ? options.fresh : options.profile
+          return profile ?? {data:{account_type:'business',role:'OWNER',is_active:true,organization_id:id(11)}}
+        }}
       return builder
+    },
+    rpc:async(name,args)=>{
+      assert.equal(name,'report_snapshot')
+      calls.push({table:name,args:{...args}})
+      if(options.failure) return {error:{message:'private database error'}}
+      const income=args.p_basis==='cash'?options.invoice_payments??[receipt]:options.invoices??[]
+      return {data:options.limit?{limit:true}:{income,expenses:options.expenses??[]}}
     },
   }
   const load=appLoader({'@supabase/ssr':{createServerClient:()=>{clients++;return client}}})
@@ -47,8 +53,13 @@ test('workspace export denies anonymous, expired, inactive and unauthorized role
     assert.equal(result.res.code,403);assert.deepEqual(result.calls.map(c=>c.table),['users'])
   }
   for(const [account_type,role] of [['business','ADMIN'],['freelancer','MEMBER'],['personal','MEMBER']]) {
-    assert.equal((await request({profile:{data:{account_type,role,is_active:true}}})).res.code,200)
+    assert.equal((await request({profile:{data:{account_type,role,is_active:true,organization_id:account_type==='business'?id(11):null}}})).res.code,200)
   }
+})
+test('workspace disclosure checks organization membership again even when role and identity stay the same',async()=>{
+  const {res}=await request({fresh:{data:{account_type:'business',role:'OWNER',is_active:true,organization_id:id(12)}}})
+  assert.equal(res.code,403)
+  assert.equal(res.headers['Content-Disposition'],undefined)
 })
 test('workspace CSV is an attachment with bounded name, exact fiscal metadata, escaped text and no reversed receipts',async()=>{
   const result=await request({invoice_payments:[{...receipt,invoice:{...invoice,invoice_number:'=1+1,"quoted"'}},{...receipt,id:id(2),amount:90,reversal:[{id:id(3)}]},{...receipt,id:id(4),reversal:{id:id(5)}}]})
@@ -58,18 +69,17 @@ test('workspace CSV is an attachment with bounded name, exact fiscal metadata, e
   assert.match(result.res.body,/"'=1\+1,""quoted"""/)
   assert.equal(result.res.body.split('\r\n').length,2)
   const reads=result.calls.filter(c=>c.table!=='users')
-  assert.ok(reads.every(c=>!c.fields.includes('*') && !c.fields.includes('receipt_path')))
-  assert.ok(reads.every(c=>c.filters.some(f=>f[0]==='gte' && f[2]===(c.table==='expenses'?'2026-04-01T00:00:00Z':'2026-04-01')) && c.filters.some(f=>f[0]==='lt' && f[2]===(c.table==='expenses'?'2027-04-01T00:00:00Z':'2027-04-01'))))
+  assert.deepEqual(reads,[{table:'report_snapshot',args:{p_start:'2026-04-01',p_end_exclusive:'2027-04-01',p_currency:'USD',p_basis:'cash',p_evidence:false}}])
 })
 test('workspace accrual export reads issued invoice totals and captured expenses with separate bases',async()=>{
   const result=await request({query:{...query,basis:'accrual'},invoices:[{...invoice,id:id(1),issue_date:'2026-04-01T00:00:00+00:00',total:100}],expenses:[{id:id(2),expense_date:'2026-05-01',amount:12.5,currency:'USD',description:'Synthetic expense',merchant:null,status:'DRAFT'}]})
   assert.equal(result.res.code,200); assert.ok(!result.calls.some(c=>c.table==='invoice_payments'))
   assert.match(result.res.body,/"accrual","captured_record"/);assert.match(result.res.body,/"100"/);assert.match(result.res.body,/"12.5"/)
 })
-test('workspace export paginates beyond 1000 without silently truncating oversized reports',async()=>{
-  const result=await request({pages:(table,from,to)=>table==='invoice_payments' ? Array.from({length:Math.max(0,Math.min(to+1,1005)-from)},(_,i)=>({...receipt,id:id(from+i+1)})) : []})
+test('workspace export includes over 1000 rows and fails closed at the database limit',async()=>{
+  const result=await request({invoice_payments:Array.from({length:1005},(_,i)=>({...receipt,id:id(i+1)}))})
   assert.equal(result.res.code,200); assert.equal(result.res.body.split('\r\n').length,1006)
-  const large=await request({pages:(table,from)=>table==='invoice_payments' ? Array.from({length:200},(_,i)=>({...receipt,id:id(from+i+1)})) : []})
+  const large=await request({limit:true})
   assert.equal(large.res.code,413);assert.equal(large.res.headers['Content-Disposition'],undefined)
 })
 test('workspace export fails closed on malformed stored records and provider failures',async()=>{
@@ -85,6 +95,6 @@ test('workspace expense export retains reimbursements as captured records and bo
   assert.equal(result.res.code,200);assert.match(result.res.body,/"12.5","REIMBURSED"/)
   const oversized=await request({expenses:Array.from({length:101},(_,i)=>({...reimbursed,id:id(i+1),description:'x'.repeat(10000)}))})
   assert.equal(oversized.res.code,413)
-  const manyReversed=await request({pages:(table,from)=>table==='invoice_payments' ? Array.from({length:200},(_,i)=>({...receipt,id:id(from+i+1),reversal:{id:id(20000+from+i)}})) : []})
+  const manyReversed=await request({invoice_payments:Array(10001).fill({...receipt,reversal:{id:id(4)}})})
   assert.equal(manyReversed.res.code,413)
 })

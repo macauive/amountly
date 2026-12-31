@@ -8,15 +8,13 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useAppState } from '@/contexts/AppStateContext'
 import { CaptureDraftInbox } from '@/components/CaptureDraftInbox'
 import { Button } from '@/components/ui/button'
-import { getOverviewExpenses,getOverviewBills } from '@/services/overview.service'
-import { getOverviewInvoices } from '@/services/invoices.service'
-import type { BillSummary,ExpenseSummary } from '@/lib/overview'
+import { getOverviewExpenses, getOverviewBills, getOverviewInvoices } from '@/services/overview.service'
 import { getDashboardAiInsights } from '@/lib/dashboard-ai'
-import { billMode, overview } from '@/lib/overview'
-import { expenseHref, expenseNeedsReview, receiptUploadHref } from '@/lib/expense-navigation'
+import { billMode, type overview } from '@/lib/overview'
+import { expenseHref, receiptUploadHref } from '@/lib/expense-navigation'
 import { formatDateOnly } from '@/lib/date-format'
 import { Capability } from '@/types/enums'
-import type { Invoice, User } from '@/types/models'
+import type { User } from '@/types/models'
 
 type Result<T> = { rows: T[], status: 'loading' | 'ready' | 'error' }
 
@@ -40,26 +38,35 @@ function useSource<T>(enabled: boolean, fetchRows: () => Promise<T[]>) {
 export default function Dashboard() {
   const { user } = useAuth()
   if (!user) return null
-  return <Overview key={[user.id,user.account_type,user.organization_id,user.role].join('/')} user={user} />
+  const now = new Date()
+  const today = format(now,'yyyy-MM-dd')
+  return <Overview key={[user.id,user.account_type,user.organization_id,user.role,today].join('/')} user={user} now={now} today={today} />
 }
 
-function Overview({user}: {user: User}) {
+function Overview({user,now,today}: {user: User;now:Date;today:string}) {
   const { hasCapability: can } = useAppState()
   const mode = billMode(user.account_type, can)
   const work = user.account_type !== 'personal'
   const solo = user.account_type === 'freelancer'
   const showInvoices = work && can(Capability.viewInvoices)
   const showExpenses = can(Capability.viewOwnExpenses)
-  const expenses = useSource<ExpenseSummary>(showExpenses, getOverviewExpenses)
-  const invoices = useSource<Invoice>(showInvoices, () => getOverviewInvoices({organizationId:user.organization_id, userId:user.id}))
-  const bills = useSource<BillSummary>(!!mode, () => getOverviewBills(mode))
+  const expenses = useSource(showExpenses, () => getOverviewExpenses(today))
+  const invoices = useSource(showInvoices, () => getOverviewInvoices(today))
+  const bills = useSource(!!mode, () => getOverviewBills(today))
   const [choice, choose] = useState('')
   const currencies = [...new Set([...invoices.rows, ...expenses.rows, ...bills.rows].map(r => r.currency))].sort()
   const saved = String(user.preferences?.default_currency ?? 'USD')
   const currency = choice || (currencies.includes(saved) ? saved : currencies[0] ?? 'USD')
-  const now = new Date()
-  const period = format(now,'yyyy-MM')
-  const totals = overview(period,currency,expenses.rows,invoices.rows,bills.rows,now)
+  const period = today.slice(0,7)
+  const spending = expenses.rows.find(row=>row.currency===currency)
+  const income = invoices.rows.find(row=>row.currency===currency)
+  const payable = bills.rows.find(row=>row.currency===currency)
+  const totals = {
+    spending:spending?.spending ?? 0, missingReceipts:spending?.missingReceipts ?? 0,
+    review:spending?.review ?? 0, drafts:spending?.drafts ?? 0,
+    received:income?.received ?? 0, outstanding:income?.outstanding ?? 0, overdueInvoices:income?.overdueInvoices ?? 0,
+    payable:payable?.payable ?? 0, overdueBills:payable?.overdueBills ?? 0,
+  }
   const money = (n:number, status:Result<unknown>['status']) => status === 'loading' ? 'Loading…' : status === 'error'
     ? 'Unavailable' : new Intl.NumberFormat('en-US',{style:'currency', currency, currencyDisplay:'code'}).format(n)
   const metrics = [
@@ -70,7 +77,7 @@ function Overview({user}: {user: User}) {
     ...(showExpenses ? [{label:'Expenses', amount: totals.spending, source:expenses, href:'/expenses', date:format(now,'MMMM yyyy')}] : []),
     ...(mode ? [{label:'Bills to pay', amount: totals.payable, source:bills, href:`/bills?currency=${currency}`, date:'All open bills'}] : []),
   ]
-  const reviewCount = solo ? expenses.rows.filter(e=>e.user_id===user.id && expenseNeedsReview(e)).length : expenses.rows.filter(e=>e.status==='DRAFT').length
+  const reviewCount = expenses.rows.reduce((sum,row)=>sum+(solo ? row.review : row.drafts),0)
   const actions = [
     ...(reviewCount && work ? [{href:solo ? '/expenses?review=needs-review' : '/expenses?status=DRAFT',
       title:`${reviewCount} expense${reviewCount===1?'':'s'} to review`, hint:'All currencies'}] : []),
@@ -78,7 +85,7 @@ function Overview({user}: {user: User}) {
     ...(totals.overdueBills ? [{href:`/bills?status=overdue&currency=${currency}`,title:`${totals.overdueBills} overdue bill${totals.overdueBills===1?"":"s"}`,hint:currency}] : []),
   ]
   const ready = metrics.every(m => m.source.status === 'ready')
-  const recent = expenses.rows.filter(e=>e.currency===currency).sort((a,b)=>b.expense_date.localeCompare(a.expense_date)).slice(0,5)
+  const recent = spending?.recent ?? []
   return <div className="mx-auto max-w-6xl space-y-5 p-4 sm:p-6 lg:p-8">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-sm text-muted-foreground">{format(now,'EEEE, MMMM d')}</p>

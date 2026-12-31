@@ -5,7 +5,7 @@ import { hasCapability } from '@/lib/capabilities'
 import { actorSchema, snapshotSchema, periodSchema, ReviewError, addDays, type Actor, type Period, type Snapshot } from '@/lib/financial-review/contracts'
 import { calculateReview } from '@/lib/financial-review/calculate'
 
-export type ReviewClient = Pick<SupabaseClient, 'from'> & {
+export type ReviewClient = Pick<SupabaseClient, 'from' | 'rpc'> & {
   auth: { getUser: () => Promise<{ data: { user: { id: string } | null }; error: unknown }> }
 }
 
@@ -21,82 +21,32 @@ export async function readActor(client: ReviewClient): Promise<Actor> {
 }
 
 type Domain = 'all' | 'invoices' | 'bills' | 'expenses'
-export async function loadReviewSnapshot(client: ReviewClient, actor: Actor, period: Period, domain: Domain = 'all'): Promise<Snapshot> {
-  const first = await readSnapshot(client,actor,period,domain)
-  const second = await readSnapshot(client,actor,period,domain)
-  if (JSON.stringify(first) !== JSON.stringify(second)) throw new ReviewError(503)
-  return first
-}
-
-async function readSnapshot(client: ReviewClient, actorInput: Actor, periodInput: Period, domain: Domain): Promise<Snapshot> {
-  const include = (name: Domain) => domain === 'all' || domain === name
+export async function loadReviewSnapshot(client: ReviewClient, actorInput: Actor, periodInput: Period, domain: Domain = 'all'): Promise<Snapshot> {
   const actor = actorSchema.parse(actorInput), period = periodSchema.parse(periodInput)
   const can = (capability: Capability) => hasCapability(actor.account_type, actor.role, capability)
-  async function pages(build: (offset: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<Record<string, unknown>[]> {
-    const rows: Record<string, unknown>[] = []
-    for (let offset = 0; offset <= 2000; offset += 200) {
-      const result = await build(offset)
-      if (result.error || !Array.isArray(result.data)) throw new ReviewError(503)
-      rows.push(...z.array(z.record(z.unknown())).max(200).parse(result.data))
-      if (rows.length > 2000) throw new ReviewError(413, 'Too many records for one review. No partial totals were returned.')
-      if (result.data.length < 200) return rows
-    }
-    throw new ReviewError(413)
-  }
-  const invoices: Record<string, unknown>[] = []
-  if (include('invoices') && can(Capability.viewInvoices)) {
-    let invoiceQuery = client.from('invoices').select('id,user_id,organization_id,invoice_number,total,currency,issue_date,due_date,status')
-      .eq('currency', period.currency).in('status', ['SENT', 'OVERDUE'])
-    invoiceQuery = actor.account_type === 'business' ? invoiceQuery.eq('organization_id', actor.organization_id).is('user_id', null)
-      : invoiceQuery.eq('user_id', actor.id).is('organization_id', null)
-    invoices.push(...await pages(offset => invoiceQuery.order('id').range(offset, offset + 199)))
-  }
-  const payments: Record<string, unknown>[] = []
-  // Payment rows are bounded independently, and RLS checks their invoice parent.
-  for (let offset = 0; offset < invoices.length; offset += 100) {
-    payments.push(...await pages(page => client.from('invoice_payments').select('id,invoice_id,amount,reversal:invoice_payment_reversals(id)').in('invoice_id', invoices.slice(offset, offset + 100).map(i => i.id)).order('id').range(page, page + 199)))
-    if (payments.length > 2000) throw new ReviewError(413)
-  }
-  let bills: Record<string, unknown>[] = []
-  if (include('bills') && actor.account_type === 'personal' && can(Capability.viewBills)) bills = (await pages(offset => client.from('bills')
-    .select('id,user_id,name,amount,currency,due_date,status').eq('user_id', actor.id).eq('currency', period.currency).in('status', ['upcoming', 'due', 'overdue']).order('id').range(offset, offset + 199)))
-    .map(b => ({ ...b, organization_id: null, kind: 'bills' }))
-  if (include('bills') && can(Capability.viewAccountsPayable)) {
-    let query = client.from('vendor_bills').select('id,user_id,organization_id,bill_number,total,currency,due_date,status').eq('currency', period.currency).in('status', ['upcoming', 'due', 'overdue'])
-    query = actor.account_type === 'business' ? query.eq('organization_id', actor.organization_id) : query.eq('user_id', actor.id).is('organization_id', null)
-    bills = (await pages(offset => query.order('id').range(offset, offset + 199))).map(b => ({ ...b, name: b.bill_number, amount: b.total, kind: 'vendor_bills' }))
-  }
-  // Expenses have a user_id, not an organization_id. Resolve the permitted
-  // owners through RLS-protected profiles before reading bounded owner batches.
-  let expenseOwners = [actor.id]
-  if (include('expenses') && actor.account_type === 'business' && can(Capability.viewTeamExpenses)) {
-    const profiles = await pages(offset => client.from('users').select('id,organization_id')
-      .eq('organization_id', actor.organization_id).order('id').range(offset, offset + 199))
-    expenseOwners = profiles.map(input => {
-      const profile = z.object({ id: z.string().uuid(), organization_id: z.string().uuid() }).parse(input)
-      if (profile.organization_id !== actor.organization_id) throw new ReviewError(403)
-      return profile.id
-    })
-  }
-  const expenses: Record<string, unknown>[] = []
-  if (include('expenses') && can(Capability.viewOwnExpenses)) for (let offset = 0; offset < expenseOwners.length; offset += 100) {
-    const owners = expenseOwners.slice(offset, offset + 100)
-    const batch = await pages(page => client.from('expenses')
-      .select('id,user_id,description,amount,currency,expense_date,category,status,receipt_path,receipt_url,archived_at')
-      .in('user_id', owners).eq('currency', period.currency).is('archived_at', null).neq('status', 'REJECTED')
-      .gte('expense_date', `${domain === 'expenses' ? period.start : addDays(period.start, -90)}T00:00:00Z`).lt('expense_date', `${addDays(period.end, 1)}T00:00:00Z`).order('id').range(page, page + 199))
-    for (const row of batch) {
-      if (typeof row.user_id !== 'string' || !owners.includes(row.user_id)) throw new ReviewError(403)
-      expenses.push({ ...row, organization_id: actor.account_type === 'business' ? actor.organization_id : null })
-    }
-    if (expenses.length > 2000) throw new ReviewError(413)
-  }
-  const snapshot = snapshotSchema.parse({ invoices, payments, bills, expenses })
+  const {data,error} = await client.rpc('review_snapshot', {
+    p_start:period.start, p_end:period.end, p_currency:period.currency, p_domain:domain,
+  })
+  if (error) throw new ReviewError(503)
+  if (data?.limit === true) throw new ReviewError(413, 'Too many records for one review. No partial totals were returned.')
+  const result = z.object({actor:actorSchema,snapshot:snapshotSchema}).strict().parse(data)
+  if (result.actor.id !== actor.id || result.actor.organization_id !== actor.organization_id ||
+    result.actor.account_type !== actor.account_type || result.actor.role !== actor.role) throw new ReviewError(403)
+  const {snapshot} = result
+  const include = (name: Domain) => domain === 'all' || domain === name
+  if (snapshot.invoices.length && (!include('invoices') || !can(Capability.viewInvoices))) throw new ReviewError(403)
+  if (snapshot.bills.some(row => !include('bills') || (row.kind === 'bills'
+    ? actor.account_type !== 'personal' || !can(Capability.viewBills)
+    : !can(Capability.viewAccountsPayable)))) throw new ReviewError(403)
+  const start = domain === 'expenses' ? period.start : addDays(period.start, -90)
+  if (snapshot.expenses.some(row => !include('expenses') || !can(Capability.viewOwnExpenses) ||
+    row.archived_at !== null || row.status === 'REJECTED' || row.expense_date < start || row.expense_date > period.end))
+    throw new ReviewError(403)
   // Defense in depth if a query or future RLS policy accidentally broadens.
   for (const row of [...snapshot.invoices, ...snapshot.bills, ...snapshot.expenses]) {
     const belongs = actor.account_type === 'business' ? row.organization_id === actor.organization_id
       : row.organization_id === null && row.user_id === actor.id
-    if (!belongs) throw new ReviewError(403)
+    if (!belongs || row.currency !== period.currency) throw new ReviewError(403)
   }
   if (!can(Capability.viewTeamExpenses) && snapshot.expenses.some(e => e.user_id !== actor.id)) throw new ReviewError(403)
   const ids = new Set(snapshot.invoices.map(i => i.id))

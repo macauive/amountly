@@ -15,19 +15,11 @@ const expense = { id: uuid(3), expense_date: period.end, amount: '12.50', curren
 
 function harness(data = {}) {
   const calls = []
-  const client = { from: table => {
-    const call = { table, filters: [] }
-    calls.push(call)
-    const builder = {
-      select(fields) { call.fields = fields; return builder },
-      async range(from, to) {
-        call.range = [from, to]
-        const value = Object.hasOwn(data, table) ? data[table] : table === 'invoice_payments' ? [payment] : table === 'invoices' ? [issued] : [expense]
-        return { data: typeof value === 'function' ? value(from, to) : value, error: null }
-      },
-    }
-    for (const op of ['eq', 'in', 'gte', 'lt', 'order', 'is', 'neq']) builder[op] = (...args) => { call.filters.push([op, ...args]); return builder }
-    return builder
+  const client = { rpc: async (name,args) => {
+    assert.equal(name,'report_snapshot')
+    calls.push({...args})
+    const income = args.p_basis === 'cash' ? data.invoice_payments ?? [payment] : data.invoices ?? [issued]
+    return {data:{income,expenses:data.expenses??[expense]}}
   } }
   const { loadWorkspaceReport } = loadApp()('src/lib/workspace-report.ts')
   return { calls, run: (patch = {}, scopePatch = {}) => loadWorkspaceReport(client, { ...query, ...patch }, { ownerId, period, ...scopePatch }) }
@@ -36,21 +28,7 @@ function harness(data = {}) {
 test('scoped cash report uses only the owner, selected dates and currency and excludes rejected/archived expenses', async () => {
   const h = harness()
   const report = await h.run()
-  assert.deepEqual(h.calls.map(call => call.table), ['invoice_payments', 'expenses', 'invoice_payments', 'expenses'])
-  for (const call of h.calls) {
-    const field = call.table === 'invoice_payments' ? 'paid_on' : 'expense_date'
-    const ownerField = call.table === 'invoice_payments' ? 'invoice.user_id' : 'user_id'
-    const currencyField = call.table === 'invoice_payments' ? 'invoice.currency' : 'currency'
-    assert.ok(call.filters.some(filter => filter[0] === 'eq' && filter[1] === ownerField && filter[2] === ownerId))
-    assert.ok(call.filters.some(filter => filter[0] === 'eq' && filter[1] === currencyField && filter[2] === query.currency))
-    assert.ok(call.filters.some(filter => filter[0] === 'gte' && filter[1] === field && filter[2] === (field==='expense_date'?`${period.start}T00:00:00Z`:period.start)))
-    assert.ok(call.filters.some(filter => filter[0] === 'lt' && filter[1] === field && filter[2] === (field==='expense_date'?`${period.endExclusive}T00:00:00Z`:period.endExclusive)))
-    assert.ok(!call.fields.includes('*'))
-  }
-  const expenses = h.calls.find(call => call.table === 'expenses')
-  assert.ok(expenses.filters.some(filter => filter[0] === 'is' && filter[1] === 'archived_at' && filter[2] === null))
-  assert.ok(expenses.filters.some(filter => filter[0] === 'neq' && filter[1] === 'status' && filter[2] === 'REJECTED'))
-  for (const field of ['receipt_path', 'receipt_url', 'reviewed_at', 'user_id']) assert.ok(expenses.fields.includes(field))
+  assert.deepEqual(h.calls,[{p_start:period.start,p_end_exclusive:period.endExclusive,p_basis:'cash',p_currency:'USD',p_evidence:true}])
   assert.equal(report.rows.length, 2)
   assert.equal(report.expenses.length, 1)
   assert.equal(report.rows[0].date, period.start)
@@ -62,13 +40,7 @@ test('scoped cash report uses only the owner, selected dates and currency and ex
 test('scoped accrual report filters issued invoices by owner and selected period without reading payments', async () => {
   const h = harness()
   const report = await h.run({ basis: 'accrual' })
-  assert.deepEqual(h.calls.map(call => call.table), ['invoices', 'expenses', 'invoices', 'expenses'])
-  const call = h.calls[0]
-  assert.ok(call.fields.includes('user_id'))
-  assert.ok(call.filters.some(filter => filter[0] === 'eq' && filter[1] === 'user_id' && filter[2] === ownerId))
-  assert.ok(call.filters.some(filter => filter[0] === 'gte' && filter[1] === 'issue_date' && filter[2] === period.start))
-  assert.ok(call.filters.some(filter => filter[0] === 'lt' && filter[1] === 'issue_date' && filter[2] === period.endExclusive))
-  assert.ok(call.filters.some(filter => filter[0] === 'eq' && filter[1] === 'currency' && filter[2] === query.currency))
+  assert.deepEqual(h.calls,[{p_start:period.start,p_end_exclusive:period.endExclusive,p_basis:'accrual',p_currency:'USD',p_evidence:true}])
   assert.equal(report.rows.find(row => row.type === 'income').id, issued.id)
 })
 
@@ -78,7 +50,7 @@ test('cash report rejects returned payment records with foreign invoice ownershi
     { invoice: { ...invoice, user_id: uuid(100) }, reversal: { id: uuid(7) } }]) {
     const h = harness({ invoice_payments: [{ ...payment, ...patch }] })
     await assert.rejects(h.run(), /Report scope mismatch/)
-    assert.deepEqual(h.calls.map(call => call.table), ['invoice_payments'])
+    assert.equal(h.calls.length,1)
   }
 })
 
@@ -86,7 +58,7 @@ test('accrual report rejects returned invoice records with foreign ownership, wr
   for (const patch of [{ user_id: uuid(100) }, { currency: 'EUR' }, { issue_date: '2026-09-30' }, { issue_date: period.endExclusive }]) {
     const h = harness({ invoices: [{ ...issued, ...patch }] })
     await assert.rejects(h.run({ basis: 'accrual' }), /Report scope mismatch/)
-    assert.deepEqual(h.calls.map(call => call.table), ['invoices'])
+    assert.equal(h.calls.length,1)
   }
 })
 
@@ -112,9 +84,9 @@ test('scoped report normalizes valid timestamps but rejects missing evidence and
   assert.equal(invalidOwner.calls.length, 0)
 })
 
-test('an empty category remains exportable but a changing report is rejected', async () => {
-  const report = await harness({expenses:[{...expense,category:null}]}).run()
+test('an empty category remains exportable from a single snapshot', async () => {
+  const request = harness({expenses:[{...expense,category:null}]})
+  const report = await request.run()
   assert.equal(report.expenses[0].category,'Uncategorized')
-  let version = 0
-  await assert.rejects(harness({expenses:()=>[{...expense,amount:++version}]}).run(),/changed/)
+  assert.equal(request.calls.length,1)
 })

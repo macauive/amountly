@@ -39,7 +39,7 @@ function rowsFor(table,url){let rows=tables[table]||[];for(const [key,value]of u
 function pdfReceipt(){const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>',null,null,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];for(let i=0;i<2;i++){const stream=`BT /F1 20 Tf 60 700 Td (HARBOR PRINT - SAMPLE RECEIPT) Tj 0 -50 Td (Page ${i+1} of 2) Tj 0 -50 Td (${i?'Paid total USD 26.75':'Date 2026-10-05 - Office supplies'}) Tj ET`;objects[4+i]=`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`}
  let text='%PDF-1.7\n',offsets=[0];objects.forEach((obj,i)=>{offsets.push(Buffer.byteLength(text));text+=`${i+1} 0 obj\n${obj}\nendobj\n`});const start=Buffer.byteLength(text);text+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`+offsets.slice(1).map(n=>`${String(n).padStart(10,'0')} 00000 n \n`).join('')+`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`;return Buffer.from(text)}
 async function main(){
- execFileSync(path.join(bin,'initdb'),['-D',data,'-A','trust','-U','amountly_test','--no-locale'],{stdio:'pipe'})
+ execFileSync(path.join(bin,'initdb'),['-D',data,'-A','trust','-U','amountly_test','--no-locale','--encoding=UTF8'],{stdio:'pipe'})
  execFileSync(path.join(bin,'pg_ctl'),['-D',data,'-l',path.join(root,'postgres.log'),'-o',`-k ${socket} -h ''`,'-w','start'],{stdio:'pipe'});started=true
  sql(`create role authenticated;create role amountly_data_runtime login noinherit;grant authenticated to amountly_data_runtime;create schema auth;create table auth.users(id uuid primary key);create table public.users(id uuid primary key,is_active boolean);create function auth.uid() returns uuid language sql stable as $$select (coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb->>'sub')::uuid$$;grant usage on schema auth,public to authenticated;grant select on public.users to authenticated;insert into auth.users values('${owner}');insert into public.users values('${owner}',true);`)
  sql(fs.readFileSync('ops/render/capture-drafts.sql','utf8'))
@@ -48,6 +48,10 @@ async function main(){
  sql('grant select,insert on amountly_files.receipts to authenticated;alter table amountly_files.receipts enable row level security;create policy own_receipt on amountly_files.receipts to authenticated using(owner_id=auth.uid()) with check(owner_id=auth.uid())')
  sql(fs.readFileSync('ops/render/receipt-storage-quota.sql','utf8'))
  class OwnedPool extends Pool{constructor(){super({host:socket,user:'amountly_data_runtime',database:'postgres',max:2});pool=this}}
+ if(process.env.PREVIEW_HISTORY==='1'){
+   for(let n=1;n<=52;n++) tables.expenses.push({...tables.expenses[0],id:id(500+n),currency:'CAD',merchant:'Sample archive '+n,expense_date:'2025-12-01',receipt_path:null})
+ }
+ const readPreview=require('./preview-reads.cjs')(sql,owner,tables)
  const {AiHttpError}=appLoader()('src/lib/ai/server.ts')
  const validator=appLoader({'./server':{AiHttpError}})('src/lib/ai/receipt-file.ts')
  const route=appLoader({'pg':{Pool:OwnedPool},'@/lib/ai/receipt-file':validator,'@/lib/ai/server':{AiHttpError},'@/lib/platform/server':{requireIdentity:async()=>({id:owner,email:profile.email}),validateOrigin:headers=>{const o=headers.get('origin');if(o&&![origin,'http://localhost:4174'].includes(o))throw new AiHttpError(403,'Denied')} }},{NEXT_PUBLIC_BACKEND:'render',DATA_DATABASE_URL:'local-only-fixture'})('src/app/api/capture-drafts/route.ts')
@@ -76,6 +80,7 @@ async function main(){
   if(pathname==='/api/financial-review/record'){const input=JSON.parse(await bytes(req,2048)),row=(tables[input.kind]||[]).find(r=>r.id===input.id);if(!row)return json(res,{error:'Unavailable'},404);const normalized=input.kind==='vendor_bills'?{...row,amount:row.total,name:row.bill_number,kind:input.kind}:input.kind==='expenses'?{...row,organization_id:null}:row;return json(res,summarizeRecord(input.kind,normalized))}
   if(pathname==='/api/financial-review'){const period=JSON.parse(await bytes(req,2048));const {calculateReview}=appLoader()('src/lib/financial-review/calculate.ts');return json(res,calculateReview({invoices:tables.invoices,payments:[],bills:tables.vendor_bills.map(r=>({...r,amount:r.total,name:r.bill_number,kind:'vendor_bills'})),expenses:tables.expenses.map(r=>({...r,organization_id:null}))},period,'2026-10-12'))}
   if(pathname.startsWith('/api/data/rpc/')){const command=pathname.split('/').pop(),input=JSON.parse(await bytes(req,262144))
+    if(command==='overview_totals'||command==='search_records')return json(res,await readPreview(pool,command,input))
     if(command==='create_money_record'&&input.p_kind==='expenses'){
       const old=financialRequests.get(input.p_id),serialized=JSON.stringify(input.p_data)
       if(old&&old!==serialized)return json(res,{code:'PT409'},409)

@@ -62,7 +62,7 @@ async function checkOtpLimits() {
 
 async function main() {
   try {
-    execFileSync(path.join(bin, 'initdb'), ['-D', data, '-A', 'trust', '-U', 'amountly_test', '--no-locale'], { stdio: 'pipe' })
+    execFileSync(path.join(bin, 'initdb'), ['-D', data, '-A', 'trust', '-U', 'amountly_test', '--no-locale', '--encoding=UTF8'], { stdio: 'pipe' })
     execFileSync(path.join(bin, 'pg_ctl'), ['-D', data, '-l', path.join(root, 'postgres.log'), '-o', `-k ${socket} -h ''`, '-w', 'start'], { stdio: 'pipe' })
     started = true
     sql(`
@@ -85,7 +85,7 @@ async function main() {
     // subsequent migrations against real data created by those commands.
     const incrementalMigrations = workflowMigrations.filter(name => name >= '20260926044850')
     const pendingMigrations = incrementalUpgrade ? incrementalMigrations : upgrade ? workflowMigrations : []
-    for (const name of migrations.filter(name => !pendingMigrations.includes(name) && name !== taxWorkspace && !name.startsWith('20261230210000'))) {
+    for (const name of migrations.filter(name => !pendingMigrations.includes(name) && name !== taxWorkspace && name < '20261230210000')) {
       if (name.startsWith('020_')) {
         sql('grant select, insert, update, delete on all tables in schema public to authenticated; grant usage, select on all sequences in schema public to authenticated')
       }
@@ -137,6 +137,9 @@ async function main() {
       sql(filingMigration)
       sql(filingMigration)
       sql(fs.readFileSync('supabase/migrations/20261230210000_workflow_consistency.sql','utf8'))
+      for (const name of migrations.filter(name => name > '20261230210000_workflow_consistency.sql')) {
+        sql(fs.readFileSync(path.join('supabase/migrations', name), 'utf8'))
+      }
       assert.equal(asUser(1, `select organization_id from public.tax_filings where id='${id(1400)}'`), id(100))
       assert.equal(asUser(6, `select organization_id is null from public.tax_filings where id='${id(1401)}'`), 't')
       for (const org of [null, 101, 999]) denied(() => asUser(1, filingInsert(1, org, 1402)))
@@ -166,6 +169,7 @@ async function main() {
     }
     if (!upgrade && !incrementalUpgrade) checkTaxWorkspace()
     if (taxWorkspaceOnly) return
+    if (process.argv.includes('--financial-reads')) return await require('./financial-reads-db.cjs')({sql,asUser,id,denied,socket})
 
 
     if (incrementalUpgrade) {
@@ -803,6 +807,7 @@ async function main() {
     }
     console.log('PASS: deferred module writes denied for every role; historical reads require manager and matching parent workspace')
 
+    await require('./financial-reads-db.cjs')({sql,asUser,id,denied,socket})
     denied(() => asUser(7, 'select consume_ai_quota()'))
     denied(() => sql('set role anon; select consume_ai_quota()'))
     denied(() => asUser(1, 'select * from ai_usage'))

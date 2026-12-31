@@ -10,20 +10,10 @@ export interface InvoiceFilters {
   organizationId?: string | null
 }
 
-export function getInvoices(filters?: InvoiceFilters): Promise<Invoice[]> {
-  return listInvoices(filters, false)
-}
-
-export function getOverviewInvoices(filters:InvoiceFilters) {
-  return listInvoices(filters, true)
-}
-
-async function listInvoices(filters:InvoiceFilters | undefined, summary:boolean):Promise<Invoice[]> {
+export async function getInvoices(filters?: InvoiceFilters): Promise<Invoice[]> {
   const supabase = getSupabaseClient()
-  const table = supabase.from('invoices')
-  let query = (summary
-    ? table.select('id,status,total,currency,due_date')
-    : table.select('*, client:clients(*), project:projects(*), time_links:invoice_time_links(time_entry_id,released_at)'))
+  let query = supabase.from('invoices')
+    .select('*, client:clients(*), project:projects(*), time_links:invoice_time_links(time_entry_id,released_at)')
     .order('created_at', { ascending: false }).order('id')
 
   if (filters?.status) {
@@ -47,7 +37,7 @@ async function listInvoices(filters:InvoiceFilters | undefined, summary:boolean)
   }
   const payments: InvoicePayment[] = []
   for (let offset=0; offset<rows.length; offset+=100) {
-    payments.push(...await getAllPayments(rows.slice(offset,offset+100).map(row=>String(row.id)),summary))
+    payments.push(...await getAllPayments(rows.slice(offset,offset+100).map(row=>String(row.id))))
   }
   const grouped = new Map<string, InvoicePayment[]>()
   for (const payment of payments) {
@@ -85,10 +75,9 @@ export async function getLegacyPaidInvoices(): Promise<Invoice[]> {
 }
 
 
-async function getAllPayments(invoiceId: string | string[], summary=false): Promise<InvoicePayment[]> {
+async function getAllPayments(invoiceId: string | string[]): Promise<InvoicePayment[]> {
   const rows: InvoicePayment[] = []
-  let query = getSupabaseClient().from('invoice_payments').select(summary ? 'id,invoice_id,amount,paid_on,reversal:invoice_payment_reversals(id)' :
-    'id,invoice_id,amount,paid_on,method,reference,created_at,reversal:invoice_payment_reversals(id,reason,created_at)').order('id')
+  let query = getSupabaseClient().from('invoice_payments').select('id,invoice_id,amount,paid_on,method,reference,created_at,reversal:invoice_payment_reversals(id,reason,created_at)').order('id')
   query = Array.isArray(invoiceId) ? query.in('invoice_id', invoiceId) : query.eq('invoice_id', invoiceId)
   for (let offset = 0; ; offset += 200) {
     const { data, error } = await query.range(offset, offset + 199)

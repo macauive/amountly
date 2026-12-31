@@ -138,7 +138,11 @@ function dataClient(owner) {
   const tables = { users: [actor], expenses: [{ id: expenseId, user_id: owner, amount: 23.5, currency: 'USD',
     expense_date: '2026-10-02', status: 'DRAFT', archived_at: null, category: 'OFFICE_SUPPLIES',
     receipt_path: null, receipt_url: null, description: 'UNTRUSTED CONTENT' }] }
-  return { auth: { getUser: async () => ({ data: { user: { id: owner } }, error: null }) }, from(table) {
+  return { rpc:async(name,args)=>{
+    assert.equal(name,'review_snapshot')
+    const expenses=['all','expenses'].includes(args.p_domain) ? tables.expenses.map(e=>({...e,organization_id:null})) : []
+    return {data:{actor,snapshot:{expenses,bills:[],invoices:[],payments:[]}}}
+  }, auth: { getUser: async () => ({ data: { user: { id: owner } }, error: null }) }, from(table) {
     const filters = [], q = { select() { return q }, eq(k, v) { filters.push(row => row[k] === v); return q },
       is(k, v) { filters.push(row => row[k] === v); return q }, neq(k, v) { filters.push(row => row[k] !== v); return q },
       in(k, v) { filters.push(row => v.includes(row[k])); return q }, gte(k, v) { filters.push(row => row[k] >= v); return q },

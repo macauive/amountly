@@ -16,5 +16,5 @@ run(process.execPath,['--import','tsx','--test', ...tests('.ts')])
 if (release) {
   for (const script of ['test:security:db','test:upgrade','test:upgrade:incremental']) run('npm',['run',script])
   run('npm',['run','build'], {NEXT_PUBLIC_BACKEND:'render',NEXT_TELEMETRY_DISABLED:'1'})
-  run(process.execPath,['--test','tests/'+bundled])
+  run(process.execPath,['--test','tests/'+bundled,'tests/invoice-production.cjs'])
 }
