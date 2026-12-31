@@ -225,7 +225,11 @@ async function main() {
   const firstView = await invoiceService.getInvoice(id), secondView = await otherSession.getInvoice(id)
   await invoiceService.saveInvoiceDraft(id,{...input,notes:'First writer'},lines,firstView.updated_at)
   await assert.rejects(otherSession.saveInvoiceDraft(id,{...input,notes:'Stale writer'},lines,secondView.updated_at), error=>error.code==='PT409')
-  await invoiceService.invoiceAction(await invoiceService.getInvoice(id),'issue')
+  const sender = {name:'Synthetic billing studio',email:'billing@example.invalid'}
+  const draft = await invoiceService.getInvoice(id)
+  await assert.rejects(invoiceService.invoiceAction(draft,'issue'),/billing name/)
+  await invoiceService.invoiceAction(draft,'issue',sender)
+  assert.deepEqual((await invoiceService.getInvoice(id)).issued_snapshot.sender,sender)
   // Discard a successful result, as if its response was lost, then retry the same request.
   const payment={id:randomUUID(),amount:40,paid_on:'2026-01-15',method:'other',reference:'Synthetic retry'}
   await invoiceService.recordInvoicePayment(id,payment)
@@ -259,7 +263,8 @@ async function main() {
   assert.equal(timeInvoice.total,101.67); assert.equal(timeInvoice.time_links.length,1)
   const tracked=await freelancerLoad('src/services/time-entries.service.ts').getTimeEntries()
   assert.equal(tracked[0].billing_links[0].invoice_id,timeInvoiceId)
-  await freelancerApi.invoiceAction(timeInvoice,'issue')
+  await freelancerApi.invoiceAction(timeInvoice,'issue',{name:'Synthetic freelancer',email:''})
+  assert.equal((await freelancerApi.getInvoice(timeInvoiceId)).issued_snapshot.sender.email,null)
   await freelancerApi.invoiceAction(await freelancerApi.getInvoice(timeInvoiceId),'cancel')
   await freelancerApi.createInvoiceFromTime(randomUUID(),[timeEntry.id],timeInput)
   console.log('PASS: real API payment correction/retry/replacement/export and time reservation/retry/duplicate denial/cancellation/rebilling')

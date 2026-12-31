@@ -4,6 +4,8 @@ This change targets the December 2026 audit. Finding numbers below correspond to
 
 ## Rollout
 
+The [web deployment](render-migration.md) uses Render PostgreSQL, Better Auth and PostgREST. The shared PostgreSQL migration files retain their historical directory name, `supabase/migrations`. Apply the SQL to the Render database. The web deployment requires no hosted Supabase project.
+
 1. Rehearse against a disposable copy first. Take a recoverable database backup before applying database changes in a hosted environment.
 2. Apply `supabase/migrations/20261230210000_workflow_consistency.sql` after the November workspace migrations. It adds filing versioning, private filing history, corrected quarter seeding and the invoice issue command with a public sender snapshot. Existing payments, older period dates and issued documents are preserved.
 3. Apply [the financial reads migration](../supabase/migrations/20261231120000_financial_reads.sql) after workflow consistency. It requires PostgreSQL 15 or newer and UTF-8. Confirm PostgREST has refreshed its schema cache and the authenticated role can call `search_records`, `overview_totals`, `report_snapshot` and `review_snapshot`. Keep `amountly_private` outside the exposed schemas. The new app fails closed if these reads are missing.
@@ -42,7 +44,13 @@ This change targets the December 2026 audit. Finding numbers below correspond to
 
 ## Verification boundaries
 
-Browser checks used the isolated synthetic solo preview. At 320 and 390 pixels, the client form was scrollable and the pricing error appeared in the invoice draft. Tablet and desktop checks covered search, the sidebar, dark mode, the three-item review queue, 2027 records and accountant export discovery. The browser preview is a fixture. It does not reproduce all hosted role combinations, a real identity provider, live AI calls or production latency.
+Initial browser checks used the isolated synthetic solo preview. At 320 and 390 pixels, the client form was scrollable and the pricing error appeared in the invoice draft. Tablet and desktop checks covered search, the sidebar, dark mode, the three-item review queue, 2027 records and accountant export discovery.
+
+The authenticated in-app browser run used a local Next.js server with the Render backend and synthetic records. Search returned 53 expenses across pages of 50 and 3. Invoice issuance required a billing name, survived a reload and produced a downloadable PDF. Overview showed USD 70 outstanding, USD 530 in expenses and 53 expenses to review.
+
+The Render Docker image also passed HTTP checks for search, overview, receipt retries, stale filing edits and invoice PDFs. `tests/render-improvements-local.ts` uses `pdftotext` to verify that an issued PDF includes the public billing name and omits the login email. Another account received HTTP 404 for the same document.
+
+The separate local Supabase suites exercise rollback compatibility for financial review and release workflows. All integration runs used disposable local data. Hosted migrations, live email delivery, external AI calls and production latency remain outside these checks.
 
 ## Follow-up verification
 

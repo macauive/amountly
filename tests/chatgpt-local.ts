@@ -53,7 +53,9 @@ async function authorize(forceConsent=true,scope='amountly:read offline_access e
       const chunks:Buffer[]=[];response.on('data',chunk=>chunks.push(chunk));response.on('end',()=>resolve(Buffer.concat(chunks).toString()))
     });request.on('error',reject);request.end()
   })
-  assert.ok(page.includes('Allow ChatGPT to read Amountly?'),'signed cross-site navigation displays consent')
+  // React separates interpolated text with empty HTML comments during SSR.
+  const heading=page.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1].replace(/<!--\s*-->/g,'')
+  assert.ok(heading==='Allow ChatGPT to read Amountly?','signed cross-site navigation displays consent')
   const accepted=await api('/api/auth/oauth2/consent',{accept:true,oauth_query:consent.searchParams.toString()})
   if (accepted.status!==200) console.log('Consent failure', await accepted.clone().json(), 'query fields', [...consent.searchParams.keys()])
   assert.equal(accepted.status,200,'verified consent succeeds')

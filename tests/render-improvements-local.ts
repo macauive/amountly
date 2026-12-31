@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { hash } from 'bcryptjs'
 import sharp from 'sharp'
+import { PostgrestClient } from '@supabase/postgrest-js'
 
 // Explicitly refuse deployed targets. All fixtures belong to this local rehearsal.
 const url = new URL(process.env.RENDER_TEST_ADMIN_URL ?? '')
@@ -24,6 +26,71 @@ async function login(index:number) {
  assert.equal(response.status,200);assert.match(response.headers.get('set-cookie')??'',/HttpOnly/);assert.match(response.headers.get('set-cookie')??'',/Secure/)
  cookie=response.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ')
  assert.ok(cookie);assert.equal((await response.json()).token,undefined)
+}
+async function verifyAuditFlows(png:Buffer) {
+ const client=new PostgrestClient(base+'/api/data',{headers:{Origin:origin,Cookie:cookie}})
+ const args={p_query:'Rehearsal',p_currency:'USD',p_start:null,p_end:null,p_today:'2026-10-12',
+   p_status:'all',p_kind:'expenses',p_receipt:'missing',p_after_rank:null,p_after_date:null,p_after_kind:null,p_after_id:null}
+ const results=await client.rpc('search_records',args)
+ assert.equal(results.status,200)
+ assert.deepEqual(results.data.map((row:{id:string})=>row.id),[expenseId,boundaryExpenseId])
+ assert.ok(results.data.every((row:object)=>!('user_id' in row || 'receipt_path' in row)))
+ const totals=await client.rpc('overview_totals',{p_domain:'expenses',p_today:args.p_today})
+ assert.equal(totals.status,200)
+ assert.equal(totals.data[0].spending,12.5)
+ assert.equal(totals.data[0].recent.length,2)
+ assert.equal(totals.data[0].missingReceipts,1)
+
+ const uploadId=randomUUID()
+ const upload=(bytes:Buffer)=>api('/api/receipts/upload','PUT',new Uint8Array(bytes),{'Content-Type':'image/png','X-Upload-Id':uploadId})
+ const first=await upload(png),second=await upload(png)
+ assert.equal(first.status,201)
+ assert.equal(second.status,201)
+ const path=(await first.json()).path
+ assert.equal((await second.json()).path,path)
+ const other=await sharp({create:{width:40,height:40,channels:3,background:'black'}}).png().toBuffer()
+ assert.equal((await upload(other)).status,409)
+ assert.deepEqual(Buffer.from(await (await api('/api/receipts/'+path)).arrayBuffer()),png)
+ assert.equal((await database.query('select count(*)::int n from amountly_files.receipts where owner_id=$1 and upload_id=$2',[users[0],uploadId])).rows[0].n,1)
+
+ const filing=await client.from('tax_filings').insert({name:'Sample filing',user_id:users[0],form_type:'TEST',due_date:'2026-12-31'}).select('id,updated_at').single()
+ assert.equal(filing.status,201)
+ assert.ok(filing.data)
+ const {id,updated_at}=filing.data
+ const edit=(amount_paid:number)=>client.from('tax_filings').update({amount_paid}).eq('id',id)
+   .eq('updated_at',updated_at).select('id').single()
+ assert.equal((await edit(12)).status,200)
+ assert.equal((await edit(0)).status,400)
+ const saved=await client.from('tax_filings').select('amount_paid').eq('id',id).single()
+ assert.ok(saved.data)
+ assert.equal(saved.data.amount_paid,12)
+ console.log('PASS: Render search, overview, direct upload retries, changed-file rejection and stale filing edits')
+}
+async function verifyIssuedDocument() {
+ const clientId=randomUUID(), invoiceId=randomUUID()
+ await database.query("insert into public.clients(id,user_id,name) values($1,$2,'Sample studio')",[clientId,users[0]])
+ await database.query("insert into public.invoices(id,user_id,client_id,invoice_number,issue_date,due_date,currency,subtotal,total,status) values($1,$2,$3,'SAMPLE-'||$4,'2026-01-01','2026-01-31','USD',70,70,'DRAFT')",[invoiceId,users[0],clientId,invoiceId.slice(-8)])
+ await database.query("insert into public.invoice_line_items(invoice_id,description,quantity,rate,amount) values($1,'Illustration',1,70,70)",[invoiceId])
+ const client=new PostgrestClient(base+'/api/data',{headers:{Origin:origin,Cookie:cookie}})
+ const draft=await client.from('invoices').select('updated_at').eq('id',invoiceId).single()
+ assert.ok(draft.data)
+ const sender='Sample Billing Studio'
+ const issued=await client.rpc('issue_with_sender',{p_id:invoiceId,p_expected_updated_at:draft.data.updated_at,p_name:sender,p_email:null})
+ assert.ok(!issued.error)
+ const path='/api/invoices/'+invoiceId+'/pdf'
+ const pdf=await api(path)
+ assert.equal(pdf.status,200)
+ assert.equal(pdf.headers.get('content-type'),'application/pdf')
+ assert.match(pdf.headers.get('content-disposition')??'',/^attachment;/)
+ assert.equal(pdf.headers.get('cache-control'),'private, no-store')
+ const text=execFileSync('pdftotext',['-','-'],{input:Buffer.from(await pdf.arrayBuffer()),encoding:'utf8'})
+ assert.ok(text.includes(sender))
+ assert.ok(!text.includes(emails[0]))
+ const ownerCookie=cookie
+ await login(1)
+ assert.equal((await api(path)).status,404)
+ cookie=ownerCookie
+ console.log('PASS: issued invoice PDF uses the public sender and excludes other accounts')
 }
 async function moneySnapshot() {
  const tables=(await database.query("select tablename from pg_tables where schemaname='public' order by tablename")).rows
@@ -85,6 +152,8 @@ async function main(){
  assert.equal((await api('/api/capture-drafts')).status,401)
  assert.equal((await api(originalPath)).status,401)
  await login(0)
+ await verifyAuditFlows(png)
+ await verifyIssuedDocument()
  // Retain only synthetic fixtures for the separately authorized in-app browser run.
  const fixturePath=process.env.RENDER_TEST_BROWSER_FIXTURE
  if(fixturePath) await writeFile(fixturePath,JSON.stringify({email:emails[0],password,userId:users[0],otherEmail:emails[1],draftId,expenseId,boundaryExpenseId,cookie}),{mode:0o600})
